@@ -35,6 +35,7 @@ use xenolib_log::feed::{Feed, FeedEntry, Kind, Offer, Pos};
 use xenolib_log::space::Space;
 use xenolib_net::dial::{Close, Link, PeerId};
 use xenolib_net::envelope::Envelope;
+use xenolib_net::forward::ForwardDial;
 use xenolib_net::holder::{self, Fetching, Holds, Requester};
 use xenolib_net::link2::{Control, Machine, NetHello, Out};
 use xenolib_net::{NetError, R};
@@ -134,6 +135,9 @@ pub(crate) enum Job {
 /// author's feed in it.
 type GroupAt = (Option<String>, Vec<(String, Pos)>);
 
+/// What's told of a space over the forward, and the networks it's told in.
+type TellIn = (Told, BTreeSet<String>);
+
 /// What link/2's side answers from without a file: per space, the digest of its chain and where
 /// this Xenolith stands with each feed; who may speak as whom; what to tell each endpoint.
 #[derive(Default)]
@@ -147,7 +151,7 @@ struct Snap {
     peers: BTreeMap<String, Vec<(String, Vec<String>)>>,
     /// Over the forward: what to tell each machine's endpoint (XenoNet's), the chains XenoNet
     /// sent, as verified, and the copy of this Xenolith's grant its hellos carry.
-    fwd_tell: BTreeMap<String, Vec<Told>>,
+    fwd_tell: BTreeMap<String, Vec<TellIn>>,
     known: Arc<Known>,
     /// The grant XenoNet gave: a narrowed copy goes in each hello, made as it goes (`hello_ext`).
     raw_grant: Option<String>,
@@ -161,8 +165,8 @@ pub(crate) struct Shared {
     nonces: Nonces,
     /// What /status says of shared mode's attachment.
     pub(crate) xenonet: Mutex<Value>,
-    /// Asks shared mode's thread for XenoNet's chains again: a connection came from a machine
-    /// the chains held don't name.
+    /// Asks shared mode's thread for XenoNet's chains again: XenoNet said they changed, or a
+    /// connection carries other networks than the chains held here say.
     pub(crate) rechain: tokio::sync::Notify,
 }
 
@@ -195,12 +199,12 @@ struct Side {
     jobs: Mutex<mpsc::Sender<Job>>,
     shared: Arc<Shared>,
     me: [u8; 32],
-    /// Over XenoNet's forward (shared mode), not the own endpoint.
-    forwarded: bool,
+    /// XenoNet's forward (shared mode); None for the own endpoint.
+    forward: Option<Arc<ForwardDial>>,
 }
 
-pub(crate) fn machine(cfg: &Arc<Config>, jobs: mpsc::Sender<Job>, me: [u8; 32], shared: Arc<Shared>, forwarded: bool) -> Arc<dyn Machine> {
-    Arc::new(Side { cfg: cfg.clone(), jobs: Mutex::new(jobs), shared, me, forwarded })
+pub(crate) fn machine(cfg: &Arc<Config>, jobs: mpsc::Sender<Job>, me: [u8; 32], shared: Arc<Shared>, forward: Option<Arc<ForwardDial>>) -> Arc<dyn Machine> {
+    Arc::new(Side { cfg: cfg.clone(), jobs: Mutex::new(jobs), shared, me, forward })
 }
 
 impl Side {
@@ -263,13 +267,17 @@ impl Machine for Side {
         let (tell, at, grant) = {
             let snap = self.shared.snap.read().ok()?;
             let ep = hex(peer.0);
-            if self.forwarded {
+            if let Some(forward) = &self.forward {
+                // Only what's shared into a network the connection carries, by XenoNet's word at
+                // the time: the chains held here may still list a machine just removed.
+                let carried = forward.networks(peer);
+                let told = snap.fwd_tell.get(&ep).into_iter().flatten().filter(|(_, nets)| !nets.is_disjoint(&carried)).map(|(t, _)| t.clone()).collect();
                 // XenoNet's addresses are XenoNet's to know: a hello over the forward names none.
                 let grant = match (&snap.raw_grant, &snap.fwd_me) {
                     (Some(text), Some(me)) => xenolith_core::xenonet::hello_grant(&snap.known, me, text, now_ms()).ok().map(|(text, root, _)| hello::Grant { text, root }),
                     _ => None,
                 };
-                (snap.fwd_tell.get(&ep).cloned().unwrap_or_default(), Where::default(), grant)
+                (told, Where::default(), grant)
             } else {
                 (snap.tell.get(&ep).cloned().unwrap_or_default(), Where { at: snap.at.clone(), peers: snap.peers.get(&ep).cloned().unwrap_or_default() }, None)
             }
@@ -280,15 +288,16 @@ impl Machine for Side {
     fn hello_ext_in(&self, link: &Link, ext: Option<&Value>) -> R<()> {
         let peer = link.peer();
         let checked = hello::check(ext, &self.me, &peer.0, link.exporter(hello::EXPORTER).as_ref(), &self.shared.nonces, now_ms()).map_err(|e| NetError::new(403, "refused", e))?;
-        if self.forwarded {
+        if let Some(forward) = &self.forward {
             let known = self.shared.snap.read().map(|s| s.known.clone()).unwrap_or_default();
             let ep = hex(peer.0);
-            if known.members_at(&ep).is_empty() {
-                // A machine that joined since the chains came: ask for them again.
+            let carried = forward.networks(peer);
+            if carried != known.networks_of(&ep) {
+                // A machine added or removed since the chains came: ask for them again.
                 self.shared.rechain.notify_one();
             }
             let g = checked.grant.as_ref();
-            return match xenolith_core::xenonet::bind_hello(&known, &ep, &checked.key.id(), g.map(|g| g.text.as_str()), g.map(|g| &g.root), now_ms()) {
+            return match xenolith_core::xenonet::bind_hello(&known, &ep, carried, &checked.key.id(), g.map(|g| g.text.as_str()), g.map(|g| &g.root), now_ms()) {
                 Ok(b) => {
                     self.job(Job::Hello { peer, key: checked.key, told: checked.spaces, at: Where::default(), bound: Some(b) });
                     Ok(())
@@ -317,6 +326,13 @@ impl Machine for Side {
 struct Held {
     address: SpaceId,
     space: Space,
+}
+
+/// Closes `peer`'s connection over the forward: one still wanted is dialled again, with a new hello.
+fn close(f: &xenolib_net::link2::Links, peer: PeerId) {
+    if let Some(link) = f.mesh().link(peer, crate::protocol().alpn) {
+        link.close(Close::Done);
+    }
 }
 
 /// What a peer is in a space, to this Xenolith.
@@ -698,29 +714,34 @@ impl Worker {
         chains::members(&h.space).into_iter().find(|m| m.key == key && m.endpoint == ep && m.key != self.me && m.level >= Level::Read).map(|m| Role::Holder(m.level))
     }
 
-    /// What a peer bound over the forward is in space `id`: in by a share into a network both are
-    /// in, at the highest such level, or the curator by its key. Never by a share to a key, which
-    /// is the own endpoint's.
+    /// What a peer bound over the forward is in space `id`: in only by a share into a network both
+    /// are in, at the highest such level, the curator too. Never by a share to a key, which is the
+    /// own endpoint's.
     fn network_role(&self, id: &str, b: &Bound) -> Option<Role> {
         let h = self.held.get(id)?;
         let mine = self.my_networks();
+        let shared: Vec<(String, Level)> = chains::network_shares(&h.space).into_iter().filter(|(n, _)| mine.contains(n) && b.is_in(n)).collect();
         let held_back = self.narrowed.get(id);
-        let level = chains::network_shares(&h.space).into_iter().filter(|(n, _)| mine.contains(n) && b.networks.contains(n) && !held_back.is_some_and(|x| x.contains(n))).map(|(_, l)| l).max();
+        let level = shared.iter().filter(|(n, _)| !held_back.is_some_and(|x| x.contains(n))).map(|(_, l)| *l).max();
         if self.curates(id) {
             return level.map(Role::Member);
         }
         if b.key == h.space.view().curator.id() {
-            return Some(Role::Curator);
+            return (!shared.is_empty()).then_some(Role::Curator);
         }
         level.filter(|l| *l >= Level::Read).map(Role::Holder)
     }
 
+    /// Whether `peer`, bound over the forward, is the curator of `id` by its key alone: enough to
+    /// take the space's signed chain from it, which may share the space into a network both are in
+    /// again, and for nothing else.
+    fn curates_by_key(&self, id: &str, peer: PeerId) -> bool {
+        self.bound.get(&peer).is_some_and(|b| self.held.get(id).is_some_and(|h| h.space.view().curator.id() == b.key))
+    }
+
     /// Whether this Xenolith is connected to the curator of `id`.
     fn curator_connected(&self, id: &str) -> bool {
-        let over_forward = self.held.get(id).is_some_and(|h| {
-            let c = h.space.view().curator.id();
-            self.bound.iter().any(|(p, b)| b.key == c && self.peers.contains_key(p))
-        });
+        let over_forward = self.bound.iter().any(|(p, b)| self.peers.contains_key(p) && self.network_role(id, b) == Some(Role::Curator));
         over_forward || self.curator_endpoint(id).is_some_and(|(k, e)| self.peers.iter().any(|(p, pk)| hex(p.0) == e && pk.id() == k))
     }
 
@@ -964,7 +985,7 @@ impl Worker {
         // Over the forward (shared mode): each network this machine is in admits its members, and
         // a space shared into one of them is told of to them; a curator keeps a connection to
         // each, a member to its curator once it's bound.
-        let mut fwd_tell: BTreeMap<String, Vec<Told>> = BTreeMap::new();
+        let mut fwd_tell: BTreeMap<String, Vec<TellIn>> = BTreeMap::new();
         let mut fwd_admit: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let mut fwd_keep: BTreeSet<String> = BTreeSet::new();
         if let Some(me) = self.fwd_me.clone() {
@@ -979,8 +1000,11 @@ impl Worker {
                 for (n, _) in chains::network_shares(&h.space).into_iter().filter(|(n, _)| mine.contains(n) && !held_back.is_some_and(|x| x.contains(n))) {
                     for ep in self.known.endpoints_in(&n).into_iter().filter(|e| *e != me) {
                         let t = fwd_tell.entry(ep.clone()).or_default();
-                        if !t.iter().any(|x| x.space == *id) {
-                            t.push(told.clone());
+                        match t.iter_mut().find(|(x, _)| x.space == *id) {
+                            Some((_, nets)) => {
+                                nets.insert(n.clone());
+                            }
+                            None => t.push((told.clone(), [n.clone()].into())),
                         }
                         fwd_admit.entry(id.clone()).or_default().insert(ep.clone());
                         if self.curates(id) {
@@ -1015,8 +1039,8 @@ impl Worker {
         let mut changed = vec![];
         if let Ok(mut s) = self.shared.snap.write() {
             for (ep, told) in &fwd_tell {
-                let before: BTreeSet<&str> = s.fwd_tell.get(ep).map(|t| t.iter().map(|x| x.space.as_str()).collect()).unwrap_or_default();
-                if told.iter().any(|t| !before.contains(t.space.as_str())) {
+                let before: BTreeSet<&str> = s.fwd_tell.get(ep).map(|t| t.iter().map(|(x, _)| x.space.as_str()).collect()).unwrap_or_default();
+                if told.iter().any(|(t, _)| !before.contains(t.space.as_str())) {
                     fwd_grew.extend(unhex(ep).map(PeerId));
                 }
             }
@@ -1038,9 +1062,7 @@ impl Worker {
         }
         if let Some(f) = self.fwd_links() {
             for p in fwd_grew.into_iter().filter(|p| self.peers.contains_key(p)) {
-                if let Some(link) = f.mesh().link(p, crate::protocol().alpn) {
-                    link.close(Close::Done);
-                }
+                close(&f, p);
             }
             let mesh = f.mesh();
             for (g, eps) in &fwd_admit {
@@ -1130,7 +1152,7 @@ impl Worker {
             xenonet["peers"] = json!(
                 self.bound
                     .iter()
-                    .map(|(p, b)| json!({ "endpoint": hex(p.0), "machine": b.machine, "key": b.key, "networks": b.networks, "connected": self.peers.contains_key(p) }))
+                    .map(|(p, b)| json!({ "endpoint": hex(p.0), "machine": b.machine(), "key": b.key, "networks": b.networks().collect::<Vec<_>>(), "connected": self.peers.contains_key(p) }))
                     .collect::<Vec<_>>()
             );
         }
@@ -1333,15 +1355,20 @@ impl Worker {
             Job::Want { peer, group, author, from } => self.want(peer, &group, &author, from),
             Job::Group { peer, group, body } => self.group(peer, &group, &body),
             Job::Down(peer) => {
-                self.peers.remove(&peer);
-                self.bound.remove(&peer);
-                self.behind.retain(|(p, _), _| *p != peer);
-                self.parked.retain(|(p, ..)| *p != peer);
-                for ahead in self.fetching.ahead.values_mut() {
-                    ahead.retain(|p| *p != peer);
-                }
+                self.gone(peer);
                 self.write_status();
             }
+        }
+    }
+
+    /// Nothing more goes to `peer` or is taken from it until its next hello.
+    fn gone(&mut self, peer: PeerId) {
+        self.peers.remove(&peer);
+        self.bound.remove(&peer);
+        self.behind.retain(|(p, _), _| *p != peer);
+        self.parked.retain(|(p, ..)| *p != peer);
+        for ahead in self.fetching.ahead.values_mut() {
+            ahead.retain(|p| *p != peer);
         }
     }
 
@@ -1411,9 +1438,10 @@ impl Worker {
         if let Err(e) = k.save(&self.cfg.paths) {
             self.log(&e);
         }
-        self.known = Arc::new(k);
+        let before = std::mem::replace(&mut self.known, Arc::new(k));
         let me = hex(me);
         self.fwd_me = Some(me.clone());
+        let again = self.rebind(&before);
         let raw = xenolith_core::xenonet::read_grant(&self.cfg.paths);
         let mut said = Value::Null;
         if let Some(text) = &raw {
@@ -1437,24 +1465,74 @@ impl Worker {
         }
         self.grant_said = said;
         self.refresh();
+        // After the refresh, so a connection that comes back is told by the chains as they are.
+        if let Some(f) = self.fwd_links() {
+            for p in again {
+                close(&f, p);
+            }
+        }
         self.scan();
+    }
+
+    /// `b` by the chains held now, while it shares a network with this machine.
+    fn bound_now(&self, b: &Bound) -> Option<Bound> {
+        let mine = self.my_networks();
+        b.again(&self.known).filter(|b| b.networks().any(|n| mine.contains(n)))
+    }
+
+    /// Looks at every bound peer again after the chains changed (they were `before`): one removed
+    /// from a network has nothing by it any more, and one in no network this machine is in is
+    /// bound no longer. Returns the peers whose connections close: those, and the ones in a
+    /// network they weren't in when they connected, which come back carrying it.
+    fn rebind(&mut self, before: &Known) -> Vec<PeerId> {
+        let mine = self.my_networks();
+        let mut again = vec![];
+        for (p, b) in self.bound.clone() {
+            let ep = hex(p.0);
+            let was = before.networks_of(&ep);
+            if self.known.networks_of(&ep).iter().any(|n| mine.contains(n) && !was.contains(n)) {
+                again.push(p);
+            }
+            match self.bound_now(&b) {
+                Some(b) => {
+                    self.bound.insert(p, b);
+                }
+                None => {
+                    self.log(&format!("{} on {} ({ep}) shares no network with this machine any more", b.key, b.machine()));
+                    self.gone(p);
+                    again.push(p);
+                }
+            }
+        }
+        let known = self.known.clone();
+        self.offered.retain(|_, eps| {
+            eps.retain(|e| !known.networks_of(e).is_disjoint(&mine));
+            !eps.is_empty()
+        });
+        again
     }
 
     /// A peer's hello over the forward, bound to its machine: its spaces this Xenolith holds
     /// nothing of yet are asked for, and its curator's chain decides once it's here.
     fn bound_hello(&mut self, peer: PeerId, key: VerifyingKey, told: &[Told], b: Bound) {
         let ep = hex(peer.0);
-        let new = self.bound.get(&peer) != Some(&b);
-        self.log(&format!("{} on {} ({ep}) is bound to its machine by its XenoNet grant", key.id(), b.machine));
-        self.bound.insert(peer, b.clone());
-        self.peers.insert(peer, key);
-        let mine = self.my_networks();
-        let mut asked = vec![];
-        if b.networks.iter().any(|n| mine.contains(n)) {
-            for t in told.iter().filter(|t| !self.held.contains_key(&t.space)) {
-                self.offered.entry(t.space.clone()).or_default().insert(ep.clone());
-                asked.push(t.space.clone());
+        // The hello was checked by the chains of its time, which may have changed since.
+        let Some(b) = self.bound_now(&b) else {
+            self.log(&format!("{} ({ep}) shares no network with this machine any more", key.id()));
+            self.gone(peer);
+            if let Some(f) = self.fwd_links() {
+                close(&f, peer);
             }
+            return self.write_status();
+        };
+        let new = self.bound.get(&peer) != Some(&b);
+        self.log(&format!("{} on {} ({ep}) is bound to its machine by its XenoNet grant", key.id(), b.machine()));
+        self.bound.insert(peer, b);
+        self.peers.insert(peer, key);
+        let mut asked = vec![];
+        for t in told.iter().filter(|t| !self.held.contains_key(&t.space)) {
+            self.offered.entry(t.space.clone()).or_default().insert(ep.clone());
+            asked.push(t.space.clone());
         }
         if new || !asked.is_empty() {
             self.refresh();
@@ -1478,7 +1556,7 @@ impl Worker {
         let v = space.view();
         let mine = self.my_networks();
         let shared_here = chains::network_shares(&space).into_iter().any(|(n, l)| mine.contains(&n) && l >= Level::Read);
-        let owner_ok = v.owner.person().is_some_and(|p| mine.iter().filter(|n| b.networks.contains(*n)).any(|n| self.known.owner_of_network(n) == Some(p)));
+        let owner_ok = v.owner.person().is_some_and(|p| mine.iter().filter(|n| b.is_in(n)).any(|n| self.known.owner_of_network(n) == Some(p)));
         if v.curator.id() != b.key || !shared_here || !owner_ok {
             return self.log(&format!(
                 "{group} from {} wasn't taken: {}",
@@ -1543,7 +1621,18 @@ impl Worker {
         {
             return self.take_offered(peer, group, &b, &body["chain"]);
         }
-        let Some(role) = self.role(group, &key.id(), &hex(peer.0)) else { return };
+        let Some(role) = self.role(group, &key.id(), &hex(peer.0)) else {
+            // Its curator, with the space shared into no network both are in by the copy here:
+            // the chain alone, which its owner and curator signed.
+            if self.curates_by_key(group, peer) && body["chain"].is_object() {
+                match chains::merge(&self.cfg.paths, group, &body["chain"]) {
+                    Ok(true) => self.refresh(),
+                    Ok(false) => {}
+                    Err(e) => self.log(&format!("{group}'s chain from {} wasn't taken: {e}", key.id())),
+                }
+            }
+            return;
+        };
         let theirs = body["digest"].as_str().unwrap_or("-").to_string();
         if body["chain"].is_object() {
             if self.held.contains_key(group) {
@@ -1710,8 +1799,7 @@ impl Worker {
                 let who = format!("key:{}", key.id());
                 // The person's own note from another of their machines keeps its source.
                 let owner = self.held.get(id).and_then(|h| h.space.view().owner.person().map(String::from));
-                let person =
-                    self.bound.values().find(|b| b.key == key.id()).filter(|b| owner.as_deref().is_some_and(|o| xenolith_core::xenonet::speaks_for(&self.known, b, o))).map(|b| b.machine.clone());
+                let person = owner.and_then(|o| self.bound.values().filter(|b| b.key == key.id()).find_map(|b| xenolith_core::xenonet::speaks_for(&self.known, b, &o)).map(String::from));
                 let r = cs::take(&dir, e.kind, &e.body, text.as_deref().unwrap_or(""), &who, level, &e.id(), person.as_deref());
                 let what = match &r {
                     Taken::Note(n) => format!("a note from {who} is in {id}'s inbox ({n})"),
@@ -1936,6 +2024,70 @@ impl Worker {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod shared_mode_tests {
+    use super::*;
+    use xenolib_log::network::Op;
+    use xenolith_core::xenonet::testing::{FOREIGN, HOME, founded, handed_out, machine, person_of, sent, step};
+
+    #[test]
+    fn a_peer_loses_a_network_it_was_removed_from_with_no_new_hello() {
+        let dir = std::env::temp_dir().join(format!("xl-rebind-{}", xenolith_core::text::random_hex(4)));
+        let env: xenolith_core::paths::Env = [("XENOLITH_HOME", dir.join("home")), ("XENOLITH_DIR", dir.join("wiki"))].map(|(k, v)| (k.to_string(), v.to_string_lossy().into_owned())).into();
+        let paths = xenolith_core::paths::AppPaths::from_env(&env);
+        let root = dir.join("wiki");
+        std::fs::create_dir_all(&root).unwrap();
+        let keys = Arc::new(Keys::load_or_create(&paths, &[]).unwrap());
+        let cfg = Arc::new(Config { paths, root, keys, settings: crate::Settings::default(), log: Arc::new(|_: &str| {}) });
+
+        let (hub, peer) = (machine("hub", 10), machine("peer", 20));
+        let me = person_of(1, &[&hub.device]);
+        let (mut a, mut b) = (founded(FOREIGN, &hub, &hub.device, &me), founded(HOME, &hub, &hub.device, &me));
+        for r in [&mut a, &mut b] {
+            step(r, Op::Add, peer.row(None), &hub, &hub.device, &me).unwrap();
+        }
+        let old = peer.bind(&handed_out(&[&a, &b], &[&me]), &[FOREIGN, HOME]).unwrap();
+
+        let (tx, rx) = mpsc::channel();
+        let (open, _opened) = mpsc::channel();
+        let status = Arc::new(Mutex::new(Value::Null));
+        let worker = spawn(cfg, tx.clone(), rx, Arc::new(OnceLock::new()), Arc::new(RwLock::new(None)), status.clone(), open, Arc::new(Shared::default())).unwrap();
+        // The networks each bound peer is in, once they are `want`.
+        let until = |what: &str, want: Value| {
+            let end = Instant::now() + Duration::from_secs(20);
+            loop {
+                let is = status.lock().unwrap()["xenonet"]["peers"].as_array().map(|p| p.iter().map(|x| x["networks"].clone()).collect::<Vec<_>>());
+                if is.as_ref().is_some_and(|is| json!(is) == want) {
+                    return;
+                }
+                assert!(Instant::now() < end, "{what}: {is:?}, not {want}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        let chains = |r: &[&xenolib_log::network::Roster]| Job::Chains { chains: sent(r, &[&me]), me: hub.transport.public().sign };
+        let hello = || Job::Hello { peer: PeerId(peer.transport.public().sign), key: peer.machine.public(), told: vec![], at: Where::default(), bound: Some(old.clone()) };
+        tx.send(chains(&[&a, &b])).unwrap();
+        tx.send(hello()).unwrap();
+        until("bound in both", json!([[FOREIGN, HOME]]));
+
+        step(&mut a, Op::Remove, peer.row(None), &hub, &hub.device, &me).unwrap();
+        tx.send(chains(&[&a, &b])).unwrap();
+        until("removed from one", json!([[HOME]]));
+        // A hello checked by the chains before the removal, and heard after it.
+        tx.send(Job::Down(PeerId(peer.transport.public().sign))).unwrap();
+        until("gone", json!([]));
+        tx.send(hello()).unwrap();
+        until("back by the other alone", json!([[HOME]]));
+
+        step(&mut b, Op::Remove, peer.row(None), &hub, &hub.device, &me).unwrap();
+        tx.send(chains(&[&a, &b])).unwrap();
+        until("removed from both", json!([]));
+        tx.send(Job::Stop).unwrap();
+        worker.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

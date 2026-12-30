@@ -85,9 +85,12 @@ key alone can share a space into no network and can move it to no one but the
 person. A peer over XenoNet counts only when its hello's grant is rooted at the
 machine that owns the connection's endpoint, by the network's chain, and names
 the context key that signed the hello. A space shared into one network is never
-named to a machine in another. A note from another of your machines keeps its
-`user` source only when that machine's device is one of yours in the space
-owner's person chain.
+named to a machine in another. A machine removed from a network gets nothing
+more by it, also while another network keeps it connected: XenoNet says when a
+chain changes, and Xenolith asks for the chains once a minute in case it
+didn't. A note from another of your machines keeps its
+`user` source only when a network the space's owner owns lists that machine
+with a device of theirs.
 
 ## What travels
 

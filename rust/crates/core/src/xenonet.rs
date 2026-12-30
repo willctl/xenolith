@@ -16,7 +16,12 @@
 //!   receiver binds the hello's context key to a machine only when that machine, by the rosters,
 //!   owns the endpoint the connection comes from, its machine key certified the root, and the
 //!   grant names that key (`bind_hello`). A grant without `key(id)`, a copy used from another
-//!   machine's connection, or a root another machine certified binds nothing.
+//!   machine's connection, or a root another machine certified binds nothing. It's bound in the
+//!   networks whose rosters list that machine key there, and looked at again whenever the chains
+//!   change (`Bound::again`), so a machine removed from a network is out of it here too.
+//! - **The person's device on a machine** is what a network's roster says, and a network's owner
+//!   decides what goes in it. So a peer speaks as a person only by a network that person owns
+//!   (`speaks_for`): anyone can write another person's device into a network of their own.
 //! - **Who owns what**: a person owns themselves; a machine (by its signing key) and
 //!   its actors are owned by the person whose network it's in (`Owners`).
 
@@ -275,8 +280,8 @@ impl Ground for One<'_> {
 }
 
 /// `text`, a grant of the machine at `endpoint`, checked against `cert` and the machine key the
-/// rosters bind to that endpoint.
-fn check_grant(known: &Known, endpoint: &str, text: &str, cert: &RootCertificate, now: i64) -> Result<(Token, Vec<String>), String> {
+/// rosters bind to that endpoint: the grant, and the machine key it's rooted at.
+fn check_grant(known: &Known, endpoint: &str, text: &str, cert: &RootCertificate, now: i64) -> Result<(Token, VerifyingKey), String> {
     let at = known.members_at(endpoint);
     if at.is_empty() {
         return Err(format!("{endpoint} is in none of the networks this machine's XenoNet holds"));
@@ -284,31 +289,75 @@ fn check_grant(known: &Known, endpoint: &str, text: &str, cert: &RootCertificate
     let mut why = String::from("its grant isn't rooted at that machine's key");
     for (_, m) in &at {
         match Token::parse_with(text, ACTOR_PREFIX, &Schema::XENONET, &One { cert, key: &m.machine }, now) {
-            Ok(t) => return Ok((t, at.iter().map(|(n, _)| n.to_string()).collect())),
+            Ok(t) => return Ok((t, m.machine.clone())),
             Err(e) => why = format!("its grant doesn't check: {}", e.message),
         }
     }
     Err(why)
 }
 
-/// A peer bound to its machine: the networks it's in, its id in each, and the person's device on
-/// it, by the rosters.
+/// What one network's roster says of a machine: its id there and the person's device on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Seat {
+    machine: String,
+    device: Option<String>,
+}
+
+/// A peer bound to its machine, by its context key: the networks it's in, and what each one's
+/// roster says of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bound {
     pub key: String,
-    pub networks: BTreeSet<String>,
-    /// Its id in the first network both hold (`laptop`), for logs and note stamps.
-    pub machine: String,
-    pub device: Option<String>,
+    endpoint: String,
+    /// The machine key its grant is rooted at. A roster that lists another key at its endpoint
+    /// speaks of another machine.
+    root: VerifyingKey,
+    /// The networks its connection carries, as XenoNet said when it came: never one more.
+    carried: BTreeSet<String>,
+    seats: BTreeMap<String, Seat>,
+}
+
+impl Bound {
+    fn seated(mut self, known: &Known) -> Option<Bound> {
+        self.seats = known
+            .members_at(&self.endpoint)
+            .into_iter()
+            .filter(|(n, m)| self.carried.contains(*n) && m.machine == self.root)
+            .map(|(n, m)| (n.to_string(), Seat { machine: m.id.clone(), device: m.device.clone() }))
+            .collect();
+        (!self.seats.is_empty()).then_some(self)
+    }
+
+    /// This peer by the chains as they are now; None once it's in none of the networks its
+    /// connection carries.
+    pub fn again(&self, known: &Known) -> Option<Bound> {
+        self.clone().seated(known)
+    }
+
+    /// The networks it's in.
+    pub fn networks(&self) -> impl Iterator<Item = &str> {
+        self.seats.keys().map(String::as_str)
+    }
+
+    pub fn is_in(&self, network: &str) -> bool {
+        self.seats.contains_key(network)
+    }
+
+    /// Its id in the first network it's in (`laptop`), for logs and the status.
+    pub fn machine(&self) -> &str {
+        self.seats.values().next().map_or("", |s| s.machine.as_str())
+    }
 }
 
 /// Binds the context key `key` a hello signed with to the machine at `endpoint` (the forwarded
 /// connection's remote, XenoNet's word): only when the hello's grant `grant` is rooted, through
 /// `root`, at the machine key the rosters bind to that endpoint, and names `key` (`key(id)`).
-pub fn bind_hello(known: &Known, endpoint: &str, key: &str, grant: Option<&str>, root: Option<&Value>, now: i64) -> Result<Bound, String> {
+/// `carried` is the networks XenoNet said the connection carries, which may be fewer than the
+/// chains held here say: XenoNet hears of a removal first, and a grant may reach only some.
+pub fn bind_hello(known: &Known, endpoint: &str, carried: BTreeSet<String>, key: &str, grant: Option<&str>, root: Option<&Value>, now: i64) -> Result<Bound, String> {
     let (Some(grant), Some(root)) = (grant, root) else { return Err("it carries no grant of its machine's XenoNet".into()) };
     let cert = RootCertificate::parse(root).ok_or("its grant's root certificate isn't one")?;
-    let (token, networks) = check_grant(known, endpoint, grant, &cert, now)?;
+    let (token, root) = check_grant(known, endpoint, grant, &cert, now)?;
     match token.key_over(&token.bearer().machine) {
         Some(k) if k == key => {}
         Some(k) => return Err(format!("its grant names another context key ({k})")),
@@ -317,9 +366,9 @@ pub fn bind_hello(known: &Known, endpoint: &str, key: &str, grant: Option<&str>,
     if token.forward() != Some(ALPN) {
         return Err(format!("its grant doesn't forward {ALPN}"));
     }
-    let at = known.members_at(endpoint);
-    let first = at.first().map(|(_, m)| (*m).clone());
-    Ok(Bound { key: key.to_string(), networks: networks.into_iter().collect(), machine: first.as_ref().map(|m| m.id.clone()).unwrap_or_default(), device: first.and_then(|m| m.device) })
+    Bound { key: key.to_string(), endpoint: endpoint.to_string(), root, carried, seats: BTreeMap::new() }
+        .seated(known)
+        .ok_or_else(|| "its machine is in none of the networks its connection carries".into())
 }
 
 /// The copy of `token` a hello carries: every action refused (`check if false`), so no door of
@@ -345,12 +394,20 @@ pub fn hello_grant(known: &Known, me: &str, text: &str, now: i64) -> Result<(Str
     Err(why)
 }
 
-/// Whether a note from `bound` may keep the person's `user` source: its machine's
-/// device is an active device of `owner`, the space's person owner, by the person chain held.
-pub fn speaks_for(known: &Known, bound: &Bound, owner: &str) -> bool {
-    let Some(device) = &bound.device else { return false };
-    known.persons.0.get(owner).and_then(|c| c.person()).is_some_and(|p| p.active_device(device).is_some())
+/// The machine a note from `bound` keeps the person's `user` source as, or None when it may not:
+/// a network `owner` (the space's person owner) owns lists it with a device, and that device is
+/// an active one of `owner`'s by the person chain held. What a network of anyone else's says of
+/// its device counts for nothing. A network can't name `owner` as its owner falsely and still
+/// have this machine in it: each machine is added with the presence of a device of the owner's.
+pub fn speaks_for<'a>(known: &Known, bound: &'a Bound, owner: &str) -> Option<&'a str> {
+    let person = known.persons.0.get(owner)?.person()?;
+    let seat = bound.seats.iter().filter(|(n, _)| known.owner_of_network(n) == Some(owner)).map(|(_, s)| s);
+    seat.into_iter().find(|s| s.device.as_deref().is_some_and(|d| person.active_device(d).is_some())).map(|s| s.machine.as_str())
 }
+
+/// Networks for tests, here and in the sync crate.
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 
 #[cfg(test)]
 mod tests {
@@ -378,7 +435,96 @@ mod tests {
         let (k, why) = Known::verify(&json!({ "networks": [{ "id": "net_x", "chain": [{ "n": 0 }] }], "persons": [], "roots": [] }));
         assert!(k.networks.is_empty() && why.len() == 1, "{why:?}");
         let e = "ab".repeat(32);
-        assert!(bind_hello(&k, &e, "xns1_x", None, None, 0).unwrap_err().contains("no grant"));
-        assert!(bind_hello(&k, &e, "xns1_x", Some("xenonet_actor_x"), Some(&json!({})), 0).unwrap_err().contains("certificate"));
+        assert!(bind_hello(&k, &e, BTreeSet::new(), "xns1_x", None, None, 0).unwrap_err().contains("no grant"));
+        assert!(bind_hello(&k, &e, BTreeSet::new(), "xns1_x", Some("xenonet_actor_x"), Some(&json!({})), 0).unwrap_err().contains("certificate"));
+    }
+
+    use super::testing::*;
+    use xenolib_id::sign::Signer;
+    use xenolib_log::network::{HostRef, Op};
+
+    #[test]
+    fn a_removal_from_one_network_ends_what_a_bound_peer_had_by_it() {
+        let (hub, peer) = (machine("hub", 10), machine("peer", 20));
+        let me = person_of(1, &[&hub.device]);
+        let mut a = founded(FOREIGN, &hub, &hub.device, &me);
+        let mut b = founded(HOME, &hub, &hub.device, &me);
+        for r in [&mut a, &mut b] {
+            step(r, Op::Add, peer.row(None), &hub, &hub.device, &me).unwrap();
+        }
+        let before = handed_out(&[&a, &b], &[&me]);
+        let bound = peer.bind(&before, &[FOREIGN, HOME]).unwrap();
+        assert_eq!(bound.networks().collect::<Vec<_>>(), [FOREIGN, HOME]);
+
+        step(&mut a, Op::Remove, peer.row(None), &hub, &hub.device, &me).unwrap();
+        let after = handed_out(&[&a, &b], &[&me]);
+        let now = bound.again(&after).unwrap();
+        assert!(!now.is_in(FOREIGN) && now.is_in(HOME), "{now:?}");
+        // Out of both, nothing binds it.
+        step(&mut b, Op::Remove, peer.row(None), &hub, &hub.device, &me).unwrap();
+        assert_eq!(now.again(&handed_out(&[&a, &b], &[&me])), None);
+
+        // XenoNet heard of the removal first: its word narrows what older chains here say.
+        let narrow = peer.bind(&before, &[HOME]).unwrap();
+        assert_eq!(narrow.networks().collect::<Vec<_>>(), [HOME]);
+        assert!(peer.bind(&before, &[]).unwrap_err().contains("none of the networks"));
+        // And never widens it.
+        assert_eq!(peer.bind(&after, &[FOREIGN, HOME]).unwrap().networks().collect::<Vec<_>>(), [HOME]);
+    }
+
+    #[test]
+    fn only_the_owners_own_network_says_a_peer_has_the_owners_device() {
+        let (hub, laptop, stranger, guest) = (machine("hub", 10), machine("laptop", 20), machine("stranger", 30), machine("guest", 40));
+        let me = person_of(1, &[&hub.device, &laptop.device]);
+        let them = person_of(2, &[&stranger.device]);
+        let owner = me.id().unwrap();
+        // The stranger's network lists the guest with this person's device, which is no secret.
+        let mut foreign = founded(FOREIGN, &stranger, &stranger.device, &them);
+        step(&mut foreign, Op::Add, hub.row(None), &stranger, &stranger.device, &them).unwrap();
+        step(&mut foreign, Op::Add, guest.row(Some(&hub.device)), &stranger, &stranger.device, &them).unwrap();
+        // Alone, and beside a network of the person's own that the guest is in as a guest.
+        let mut home = founded(HOME, &hub, &hub.device, &me);
+        step(&mut home, Op::Add, guest.row(None), &hub, &hub.device, &me).unwrap();
+        for networks in [vec![&foreign], vec![&foreign, &home]] {
+            let known = handed_out(&networks, &[&me, &them]);
+            let bound = guest.bind(&known, &[FOREIGN, HOME]).unwrap();
+            assert!(bound.is_in(FOREIGN));
+            assert_eq!(speaks_for(&known, &bound, owner), None, "in {} networks", networks.len());
+        }
+
+        // The person's other machine does speak for them, by its name in their network, though it
+        // is in the stranger's too, under another name and with no device.
+        step(&mut home, Op::Add, laptop.row(Some(&laptop.device)), &hub, &hub.device, &me).unwrap();
+        step(&mut foreign, Op::Add, HostRef { id: "visitor".into(), ..laptop.row(None) }, &stranger, &stranger.device, &them).unwrap();
+        let known = handed_out(&[&foreign, &home], &[&me, &them]);
+        let bound = laptop.bind(&known, &[FOREIGN, HOME]).unwrap();
+        assert_eq!(bound.machine(), "visitor");
+        assert_eq!(speaks_for(&known, &bound, owner), Some("laptop"));
+        assert_eq!(speaks_for(&known, &bound, them.id().unwrap()), None);
+        // Its connection carries the stranger's network alone: it speaks for nobody there.
+        assert_eq!(speaks_for(&known, &laptop.bind(&known, &[FOREIGN]).unwrap(), owner), None);
+    }
+
+    #[test]
+    fn a_network_that_names_a_false_owner_gets_no_second_machine() {
+        let (hub, stranger) = (machine("hub", 10), machine("stranger", 30));
+        let me = person_of(1, &[&hub.device]);
+        // The stranger founds it as this person's, with this person's device on its own row, and
+        // can't add this machine: that takes the device's own key.
+        let mut forged = founded(FOREIGN, &stranger, &hub.device, &me);
+        assert!(step(&mut forged, Op::Add, hub.row(None), &stranger, &stranger.device, &me).unwrap_err().contains("presence"));
+        assert_eq!(forged.view().members.len(), 1);
+    }
+
+    #[test]
+    fn a_roster_that_lists_another_machine_key_at_the_endpoint_seats_nobody() {
+        let (hub, peer, stranger) = (machine("hub", 10), machine("peer", 20), machine("stranger", 30));
+        let (me, them) = (person_of(1, &[&hub.device]), person_of(2, &[&stranger.device]));
+        let mut home = founded(HOME, &hub, &hub.device, &me);
+        step(&mut home, Op::Add, peer.row(None), &hub, &hub.device, &me).unwrap();
+        let mut foreign = founded(FOREIGN, &stranger, &stranger.device, &them);
+        step(&mut foreign, Op::Add, HostRef { machine: seed(99).public(), ..peer.row(None) }, &stranger, &stranger.device, &them).unwrap();
+        let bound = peer.bind(&handed_out(&[&foreign, &home], &[&me, &them]), &[FOREIGN, HOME]).unwrap();
+        assert_eq!(bound.networks().collect::<Vec<_>>(), [HOME]);
     }
 }

@@ -729,7 +729,9 @@ fn curator_config(prev: &Value, codex_home: &Path, which: impl Fn(&str) -> Optio
     c
 }
 
-/// The service: registered (one UAC prompt on Windows the first time), running this build, healthy.
+/// The service: registered and limited to the one privilege it needs (one UAC prompt on Windows the
+/// first time, and once more for a service an older release registered without the limit), running
+/// this build, healthy.
 #[cfg(windows)]
 fn service_step(p: &Places, wiki_dir: &Path, port: u16, _curated: bool) -> Result<&'static str, InstallError> {
     let n = |x: &Path| x.to_string_lossy().replace('/', "\\");
@@ -764,8 +766,10 @@ fn service_step(p: &Places, wiki_dir: &Path, port: u16, _curated: bool) -> Resul
     }
     let bin = windows::service_bin();
     let registered_here = bin.as_ref().is_some_and(|b| b.to_string_lossy().to_lowercase() == p.service.to_string_lossy().to_lowercase());
-    if !registered_here {
+    let unlimited = registered_here && windows::service_limited() == Some(false);
+    if !registered_here || unlimited {
         info(&match &bin {
+            Some(_) if unlimited => "the service holds Windows privileges it doesn't use; taking them away (approve the UAC prompt)".to_string(),
             Some(b) => format!("the service starts {}; re-registering it at {} (approve the UAC prompt)", fwd(b), fwd(&p.service)),
             None => format!("registering the service at {} (approve the UAC prompt)", fwd(&p.service)),
         });
@@ -779,6 +783,9 @@ fn service_step(p: &Places, wiki_dir: &Path, port: u16, _curated: bool) -> Resul
         match r {
             Ok(0) => {}
             Ok(code) => warn(&format!("install-service exited with {code}")),
+            Err(e) if unlimited => {
+                warn(&format!("install-service did not run ({e}); the service keeps privileges it doesn't use until it does. Run it later from an elevated terminal: xenolith install-service"))
+            }
             Err(e) => warn(&format!("install-service did not run ({e}); the apps use stdio until it does. Run it later from an elevated terminal: xenolith install-service")),
         }
         svc = windows::service_state();
@@ -1278,9 +1285,10 @@ mod service {
     }
 
     /// Registers the Xenolith service: `xenolith-service service` serving HTTP on 127.0.0.1, starting at boot,
-    /// restarted on failure (and on upgrade), as the low-privilege virtual account NT SERVICE\Xenolith
-    /// with Modify on the wiki, logs and state and Read on Xenolith's settings and program folders. It also
-    /// lets your account start and stop this one service (the tray's "Restart service").
+    /// restarted on failure (and on upgrade), as the virtual account NT SERVICE\Xenolith with Modify on
+    /// the wiki, logs and state and Read on Xenolith's settings and program folders, and with one Windows
+    /// privilege (`SERVICE_PRIVILEGE`) in place of the ones a service gets by default. It also lets your
+    /// account start and stop this one service (the tray's "Restart service").
     pub fn install(user_sid: Option<String>, log: Option<PathBuf>) -> Result<(), InstallError> {
         let log = Log(log);
         let r = (|| -> Result<(), InstallError> {
@@ -1313,6 +1321,12 @@ mod service {
                     log.say("created the service");
                 }
             }
+            // Before it starts: its processes get their privileges as they're made.
+            sc_ok(&["privs", SERVICE_NAME, SERVICE_PRIVILEGE])?;
+            if service_limited() != Some(true) {
+                return Err(InstallError(format!("Windows did not limit the service to {SERVICE_PRIVILEGE}; it was not started")));
+            }
+            log.say(&format!("privileges: {SERVICE_PRIVILEGE} alone"));
             sc_ok(&["description", SERVICE_NAME, "Shared memory (xenolith MCP server) on http://127.0.0.1 for the apps and agents on this computer."])?;
             // The service also stops with an error code when an install replaces its program: these restarts are
             // how an upgrade takes effect without admin rights.

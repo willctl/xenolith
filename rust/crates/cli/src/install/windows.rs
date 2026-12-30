@@ -17,6 +17,11 @@ pub const TRAY_TASK: &str = "XenolithTray";
 /// SERVICE_START (RP) + SERVICE_STOP (WP) + SERVICE_QUERY_STATUS (LC): what the tray's "Restart
 /// service" needs, and nothing that changes, reconfigures or deletes the service or its permissions.
 pub const TRAY_SERVICE_RIGHTS: &str = "RPWPLC";
+/// The one Windows privilege the service's processes hold: passing through folders to a file they
+/// may use. Unless a service says what it needs, Windows gives it more, among them
+/// SeImpersonatePrivilege, which is a way to SYSTEM for whoever runs code in it. The service's
+/// program is in your own folder, so any program of yours could replace it and get them.
+pub const SERVICE_PRIVILEGE: &str = "SeChangeNotifyPrivilege";
 pub const PIN_TRAY_ICON: &str = "Settings > Personalization > Taskbar > Other system tray icons > Xenolith: On";
 
 fn system32(exe: &str) -> PathBuf {
@@ -80,6 +85,21 @@ pub fn service_bin() -> Option<PathBuf> {
     static BIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)BINARY_PATH_NAME\s*:\s*(.+)$").unwrap());
     let v = BIN.captures(&r.stdout)?[1].trim().to_string();
     Some(PathBuf::from(if let Some(rest) = v.strip_prefix('"') { rest.split('"').next().unwrap_or("").to_string() } else { v.split_whitespace().next().unwrap_or("").to_string() }))
+}
+
+/// Whether what `sc qprivs` prints is `SERVICE_PRIVILEGE` alone. A service that names none prints
+/// none, and gets every privilege its account has. Privilege names aren't translated.
+fn only_service_privilege(qprivs: &str) -> bool {
+    static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bSe[A-Za-z]+Privilege\b").unwrap());
+    let names: Vec<&str> = NAME.find_iter(qprivs).map(|m| m.as_str()).collect();
+    names == [SERVICE_PRIVILEGE]
+}
+
+/// Whether the service is limited to `SERVICE_PRIVILEGE`; None when Windows doesn't say. Works
+/// without elevation.
+pub fn service_limited() -> Option<bool> {
+    let r = sc(&["qprivs", SERVICE_NAME]);
+    r.ok.then(|| only_service_privilege(&r.stdout))
 }
 
 pub fn wait_state(want: &str, timeout: Duration) -> bool {
@@ -343,6 +363,19 @@ mod tests {
         let reordered = with.replace("RPWPLC", "LCRPWP");
         assert_eq!(sddl_with_start_stop(&reordered, sid).unwrap(), reordered, "same rights in another order");
         assert!(sddl_with_start_stop(base, "nope").is_err());
+    }
+
+    #[test]
+    fn a_service_is_limited_only_when_it_names_the_one_privilege() {
+        let out = |names: &[&str]| {
+            let first = names.first().copied().unwrap_or("");
+            let rest: String = names.iter().skip(1).map(|n| format!("                         : {n}\r\n")).collect();
+            format!("[SC] QueryServiceConfig2 SUCCESS\r\n\r\nSERVICE_NAME: Xenolith\r\n        PRIVILEGES       : {first}\r\n{rest}")
+        };
+        assert!(only_service_privilege(&out(&["SeChangeNotifyPrivilege"])));
+        assert!(!only_service_privilege(&out(&[])), "a service that names none has them all");
+        assert!(!only_service_privilege(&out(&["SeImpersonatePrivilege"])));
+        assert!(!only_service_privilege(&out(&["SeChangeNotifyPrivilege", "SeImpersonatePrivilege"])));
     }
 
     #[test]

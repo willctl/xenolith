@@ -16,12 +16,21 @@ the tray, browser and HTTP clients.
 
 - **Windows:** the service `Xenolith` runs `xenolith-service service`, which hosts the
   HTTP server in that one process. It starts at boot and runs as the virtual
-  account `NT SERVICE\Xenolith`. That account's only rights are Modify on the
+  account `NT SERVICE\Xenolith`. Xenolith gives that account Modify on the
   shared context folder, the logs and the state folder (the audit chain and the [owner
   key](access.md#the-owner-key)), and Read on `%APPDATA%\Xenolith` and
-  `%LOCALAPPDATA%\Xenolith`. Registering the service takes one UAC prompt the
+  `%LOCALAPPDATA%\Xenolith`. Like any service account it can also use what
+  Windows opens to everyone signed in. Registering the service takes one UAC prompt the
   first time, because the installer starts `xenolith install-service`
   elevated. `xenolith uninstall-service`, run elevated, removes it.
+
+  The service runs with one Windows privilege, `SeChangeNotifyPrivilege`, which
+  lets it reach a file through folders it can't list. Windows gives a
+  service more unless it says what it needs, including the right to act as
+  whoever connects to it. The service's program is in your own folder, so a
+  program you run could replace it, and must gain nothing by that. An install
+  over a service that an older release registered without this limit asks for
+  one more UAC prompt to set it. `sc.exe qprivs Xenolith` shows it.
 
   Upgrades need no admin rights. An install renames the running program aside
   and puts the new one in place. The service notices the change by file

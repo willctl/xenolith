@@ -121,9 +121,11 @@ file, as a local one does. A replace or removal against the page as it is
 now becomes a note the curator applies (a removal at once); against an older
 version it becomes a proposal, a held change of kind "sync" that waits for
 the person's OK. A peer's note is `agent`. The one exception is shared mode:
-a note keeps `user` only when its author is bound to a machine whose device
-is an active device of the space's person owner, and it's stamped
-`person@<machine>`.
+a note keeps `user` only when its author is bound to a machine that a
+network the space's person owner owns lists with an active device of theirs,
+and it's stamped `person@<machine>`, by its name in that network. What a
+network of someone else's says about a device doesn't count, since its owner
+can write any device there.
 
 **On a member,** the curator's pages are written into its copy, with what
 they replace kept in `.history/`, and the last seven days of the curator's

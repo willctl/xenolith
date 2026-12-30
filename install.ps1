@@ -1,5 +1,5 @@
 # Installs the newest Xenolith release on Windows, or updates the one that is there. It builds
-# nothing and asks nothing, but for Windows' own prompt the first time, to register the service.
+# nothing and asks nothing, but for Windows' own prompt to register the service or limit what it may do.
 # From a normal terminal (not one inside the Claude or ChatGPT desktop app):
 #
 #   irm https://raw.githubusercontent.com/willctl/xenolith/main/install.ps1 | iex

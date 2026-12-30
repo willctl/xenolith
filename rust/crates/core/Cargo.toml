@@ -30,6 +30,10 @@ xenolib-os.workspace = true
 # What a space is about (EntityRef) and the ids it's bound to (chains.rs).
 xenolib-model.workspace = true
 
+[features]
+# Made-up networks for the tests of the crates that build on this one (xenonet::testing).
+testing = []
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

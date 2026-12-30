@@ -24,3 +24,6 @@ xenolib-os = { workspace = true, features = ["follow"] }
 # xenolib-os's kqueue follower on macOS. Never `macos_kqueue`: it turns FSEvents off, and its
 # backend keeps a descriptor per file and leaks one each time a file is written whole.
 notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
+
+[dev-dependencies]
+xenolith-core = { workspace = true, features = ["testing"] }

@@ -5819,7 +5819,7 @@ dependencies = [
 [[package]]
 name = "xenolib-authz"
 version = "0.2.0"
-source = "git+https://github.com/willctl/xenolib.git?rev=7021800758b949261a1665aa632b6b867b45827f#7021800758b949261a1665aa632b6b867b45827f"
+source = "git+https://github.com/willctl/xenolib.git?rev=96fb61157ce9cab7ab84c569d634e6feb556685b#96fb61157ce9cab7ab84c569d634e6feb556685b"
 dependencies = [
  "biscuit-auth",
  "serde_json",
@@ -5829,7 +5829,7 @@ dependencies = [
 [[package]]
 name = "xenolib-harness"
 version = "0.2.0"
-source = "git+https://github.com/willctl/xenolib.git?rev=7021800758b949261a1665aa632b6b867b45827f#7021800758b949261a1665aa632b6b867b45827f"
+source = "git+https://github.com/willctl/xenolib.git?rev=96fb61157ce9cab7ab84c569d634e6feb556685b#96fb61157ce9cab7ab84c569d634e6feb556685b"
 dependencies = [
  "chrono",
  "libc",
@@ -5841,7 +5841,7 @@ dependencies = [
 [[package]]
 name = "xenolib-id"
 version = "0.2.0"
-source = "git+https://github.com/willctl/xenolib.git?rev=7021800758b949261a1665aa632b6b867b45827f#7021800758b949261a1665aa632b6b867b45827f"
+source = "git+https://github.com/willctl/xenolib.git?rev=96fb61157ce9cab7ab84c569d634e6feb556685b#96fb61157ce9cab7ab84c569d634e6feb556685b"
 dependencies = [
  "base64 0.23.1",
  "ring",
@@ -5853,7 +5853,7 @@ dependencies = [
 [[package]]
 name = "xenolib-log"
 version = "0.2.0"
-source = "git+https://github.com/willctl/xenolib.git?rev=7021800758b949261a1665aa632b6b867b45827f#7021800758b949261a1665aa632b6b867b45827f"
+source = "git+https://github.com/willctl/xenolib.git?rev=96fb61157ce9cab7ab84c569d634e6feb556685b#96fb61157ce9cab7ab84c569d634e6feb556685b"
 dependencies = [
  "serde_json",
  "xenolib-id",
@@ -5863,7 +5863,7 @@ dependencies = [
 [[package]]
 name = "xenolib-model"
 version = "0.2.0"
-source = "git+https://github.com/willctl/xenolib.git?rev=7021800758b949261a1665aa632b6b867b45827f#7021800758b949261a1665aa632b6b867b45827f"
+source = "git+https://github.com/willctl/xenolib.git?rev=96fb61157ce9cab7ab84c569d634e6feb556685b#96fb61157ce9cab7ab84c569d634e6feb556685b"
 dependencies = [
  "getrandom 0.4.4",
  "regex",
@@ -5877,7 +5877,7 @@ dependencies = [
 [[package]]
 name = "xenolib-net"
 version = "0.2.0"
-source = "git+https://github.com/willctl/xenolib.git?rev=7021800758b949261a1665aa632b6b867b45827f#7021800758b949261a1665aa632b6b867b45827f"
+source = "git+https://github.com/willctl/xenolib.git?rev=96fb61157ce9cab7ab84c569d634e6feb556685b#96fb61157ce9cab7ab84c569d634e6feb556685b"
 dependencies = [
  "futures",
  "iroh",
@@ -5899,7 +5899,7 @@ dependencies = [
 [[package]]
 name = "xenolib-os"
 version = "0.2.0"
-source = "git+https://github.com/willctl/xenolib.git?rev=7021800758b949261a1665aa632b6b867b45827f#7021800758b949261a1665aa632b6b867b45827f"
+source = "git+https://github.com/willctl/xenolib.git?rev=96fb61157ce9cab7ab84c569d634e6feb556685b#96fb61157ce9cab7ab84c569d634e6feb556685b"
 dependencies = [
  "getrandom 0.4.4",
  "libc",
@@ -5916,7 +5916,7 @@ dependencies = [
 [[package]]
 name = "xenolib-text"
 version = "0.2.0"
-source = "git+https://github.com/willctl/xenolib.git?rev=7021800758b949261a1665aa632b6b867b45827f#7021800758b949261a1665aa632b6b867b45827f"
+source = "git+https://github.com/willctl/xenolib.git?rev=96fb61157ce9cab7ab84c569d634e6feb556685b#96fb61157ce9cab7ab84c569d634e6feb556685b"
 dependencies = [
  "libc",
  "serde_json",

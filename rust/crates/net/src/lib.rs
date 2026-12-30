@@ -291,7 +291,7 @@ fn spawn_endpoint(
                     Err(e) => return (cfg.log)(&format!("sync: the endpoint didn't open on {bind}: {}", e.message)),
                 };
                 let mesh = Arc::new(Mesh::new(dial.clone(), admission));
-                let machine = engine::machine(&cfg, jobs.clone(), mesh.me().0, shared, false);
+                let machine = engine::machine(&cfg, jobs.clone(), mesh.me().0, shared, None);
                 let door = Arc::new(Door::to(join::TARGET, mesh.clone()));
                 let links = Links::over(protocol(), mesh, machine);
                 let inviting = Arc::new(join::Inviting { pendings: pendings.clone(), jobs: std::sync::Mutex::new(jobs.clone()) });

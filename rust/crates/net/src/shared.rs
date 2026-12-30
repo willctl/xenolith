@@ -13,6 +13,9 @@
 //! - **What XenoNet says** of a connection is taken for its remote endpoint id alone. Who that is
 //!   comes from the chains XenoNet hands out, verified here from genesis (xenolith_core::xenonet),
 //!   and from the peer's signed hello and grant (`engine::Side::hello_ext_in`).
+//! - **The chains are kept current**: asked for again when XenoNet says they changed, when a
+//!   connection carries other networks than they say, and every `RECHAIN` in any case, so a
+//!   machine removed from a network is out here with no restart, whatever XenoNet runs.
 //! - Like the own endpoint's, this thread never waits on a file once it's attached: what reads or
 //!   writes one is the worker's, through a channel.
 
@@ -239,10 +242,10 @@ async fn attach(
     }
     let me = dial.me().0;
     let chains = dial.chains().await.map_err(|e| waits(e.message))?;
-    let _ = jobs.send(Job::Chains { chains, me });
+    let _ = jobs.send(Job::Chains { chains: chains.clone(), me });
     let admission = Arc::new(Admission::with(Doors { members: vec![protocol().alpn], join: None }));
     let mesh = Arc::new(Mesh::new(dial.clone(), admission));
-    let links = Links::over(protocol(), mesh, engine::machine(cfg, jobs.clone(), me, shared.clone(), true));
+    let links = Links::over(protocol(), mesh, engine::machine(cfg, jobs.clone(), me, shared.clone(), Some(dial.clone())));
     *fwd.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Fwd { links: links.clone(), dial: dial.clone() });
     let _ = jobs.send(Job::Attached);
     (cfg.log)(&format!("sync: shared mode is on, over XenoNet's endpoint {}", crate::hex(me)));
@@ -250,14 +253,20 @@ async fn attach(
     let keep = tokio::spawn(links.clone().keep_up());
     let rechain = {
         let (dial, jobs, shared) = (dial.clone(), jobs.clone(), shared.clone());
+        let mut held = chains;
         tokio::spawn(async move {
             loop {
-                shared.rechain.notified().await;
+                let _ = tokio::time::timeout(RECHAIN, shared.rechain.notified()).await;
                 match dial.chains().await {
+                    // The same ones again are no work for the worker.
+                    Ok(chains) if chains == held => {}
                     Ok(chains) => {
+                        held = chains.clone();
                         let _ = jobs.send(Job::Chains { chains, me });
                     }
-                    Err(_) => return,
+                    Err(_) if dial.is_ended() => return,
+                    // Asked again at the next turn.
+                    Err(_) => {}
                 }
                 // At most once a second, however many connections ask.
                 tokio::time::sleep(Duration::from_secs(1)).await;
@@ -267,10 +276,13 @@ async fn attach(
     // What XenoNet's window tells this Xenolith (drafts to make, entries the person signed, what
     // each network sees of the projects) goes to the worker, which reads and writes the chains.
     let told = {
-        let (dial, jobs) = (dial.clone(), jobs.clone());
+        let (dial, jobs, shared) = (dial.clone(), jobs.clone(), shared.clone());
         tokio::spawn(async move {
             while let Some(body) = dial.told().await {
-                if jobs.send(Job::Told(body)).is_err() {
+                // A network's chain or a person's changed.
+                if body["t"] == "chains" {
+                    shared.rechain.notify_one();
+                } else if jobs.send(Job::Told(body)).is_err() {
                     return;
                 }
             }
@@ -309,6 +321,11 @@ async fn attach(
         }
     }
 }
+
+/// How long the chains held go unasked for at most: a XenoNet that doesn't say when they change
+/// is asked this often.
+#[cfg(unix)]
+const RECHAIN: Duration = Duration::from_secs(60);
 
 /// How long before its end a grant is renewed.
 pub const RENEW_MS: i64 = 10 * 86_400_000;
