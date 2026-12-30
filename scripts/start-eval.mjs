@@ -1,4 +1,4 @@
-// What a session's start costs, and whether a shorter one serves it as well (docs/context-research.md):
+// What a session's start costs, and whether a shorter one serves it as well (docs/memory-eval.md):
 //
 //   node scripts/start-eval.mjs --bin old=<folder> --bin new=<folder> [--runs 1] [--every 4] [--model claude-sonnet-5-6]
 //

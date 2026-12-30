@@ -72,20 +72,18 @@ to see what changed.
 | Give a worker access to one repository | [Set up project access](docs/projects.md) |
 | Keep a local copy on both computers | [Sync selected spaces](docs/sync.md) |
 
-[Xenolith 2.6.0](docs/releases/2.6.0.md) adds direct HTTPS hosting, pairing
-codes and automatic project access. The [install guide](docs/install.md) lists the published builds. Session details and remembered browser sign-ins across restarts are available in source.
+Check [available builds](docs/install.md#where-to-find-a-build) before choosing a setup.
+The source build includes session details and remembered browser sign-ins across restarts.
 
 <details>
 <summary>How do I review, update or remove Xenolith?</summary>
 
-<a id="from-1x-to-20"></a>
-
-- [Manage the installation](docs/install.md) or [upgrade a 1.x library](docs/upgrade.md).
+- [Manage the installation](docs/install.md).
 - [Find a note](docs/window.md), [review filing decisions](docs/curator.md) or [locate the files on disk](docs/operations.md#what-goes-where).
 - [Inspect permissions and revoke access](docs/access.md) or [troubleshoot the service](docs/operations.md).
 
 </details>
 
-[Build and test](docs/development.md) · [MCP tools](docs/tools.md) · [Folder format](FORMAT.md) · [Release notes](docs/releases/) · [License](LICENSE)
+[Build and test](docs/development.md) · [MCP tools](docs/tools.md) · [Folder format](FORMAT.md)
 
 Reading this in a release archive? [Open the guides on GitHub](https://github.com/willctl/xenolith).

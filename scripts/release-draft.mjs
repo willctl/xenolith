@@ -2,12 +2,12 @@
 //
 //   node scripts/release-draft.mjs --check [--tag xenolith-v<version>]
 //     package.json, package-lock.json and rust/Cargo.toml name one version, the tag (when given, or
-//     GITHUB_REF_NAME on a tag build) is xenolith-v<that version>, and docs/releases/<version>.md exists.
+//     GITHUB_REF_NAME on a tag build) is xenolith-v<that version>.
 //   node scripts/release-draft.mjs --assets <dir>
 //     The checks, then the archives in <dir>: one for every target, and SHA256SUMS right for each.
 //   node scripts/release-draft.mjs [--dir dist/release]
 //     Both, then a draft release "Xenolith <version>" for the tag with the archives and SHA256SUMS
-//     attached and the notes from docs/releases/. A draft that exists gets its files replaced; a
+//     attached and the annotated tag notes. A draft that exists gets its files replaced; a
 //     published release is never touched.
 
 import crypto from 'node:crypto';
@@ -30,10 +30,8 @@ export function checkRelease({ tag = null, root = REPO } = {}) {
   if (lock.version !== v || lock.packages?.['']?.version !== v) problems.push(`package-lock.json says ${lock.version}: run npm install to bring it to ${v}`);
   if (cargo !== v) problems.push(`rust/Cargo.toml [workspace.package] says ${cargo}, package.json ${v}`);
   if (tag && tag !== `xenolith-v${v}`) problems.push(`the tag ${tag} is not xenolith-v${v}`);
-  const notes = path.join('docs', 'releases', `${v}.md`);
-  if (!fs.existsSync(path.join(root, notes)) || !read(notes).trim()) problems.push(`${notes} is missing: write the release notes`);
   if (problems.length) throw new Error(problems.join('\n'));
-  return { version: v, notes: path.join(root, notes) };
+  return { version: v };
 }
 
 /** The archives and SHA256SUMS in `dir`, each target's present and every sum right. Returns the paths to attach. */
@@ -61,8 +59,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   };
   const tag = opt('--tag') || (process.env.GITHUB_REF_TYPE === 'tag' ? process.env.GITHUB_REF_NAME : null);
   try {
-    const { version, notes } = checkRelease({ tag });
-    console.log(`Xenolith ${version}: versions agree${tag ? `, tag ${tag}` : ''}, notes ${path.relative(REPO, notes)}`);
+    const { version } = checkRelease({ tag });
+    console.log(`Xenolith ${version}: versions agree${tag ? `, tag ${tag}` : ''}`);
     if (opt('--assets')) {
       const assets = checkAssets(path.resolve(opt('--assets')), version);
       console.log(`assets: ${assets.map((a) => path.basename(a)).join(', ')}`);
@@ -73,9 +71,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       if (existing.status === 0) {
         if (!JSON.parse(existing.stdout).isDraft) throw new Error(`${tag} is already published. Ship a new version instead of replacing its files.`);
         execFileSync('gh', ['release', 'upload', tag, ...assets, '--clobber'], { stdio: 'inherit' });
-        execFileSync('gh', ['release', 'edit', tag, '--title', `Xenolith ${version}`, '--notes-file', notes], { stdio: 'inherit' });
+        execFileSync('gh', ['release', 'edit', tag, '--title', `Xenolith ${version}`], { stdio: 'inherit' });
       } else {
-        execFileSync('gh', ['release', 'create', tag, ...assets, '--verify-tag', '--draft', '--title', `Xenolith ${version}`, '--notes-file', notes], { stdio: 'inherit' });
+        execFileSync('gh', ['release', 'create', tag, ...assets, '--verify-tag', '--draft', '--title', `Xenolith ${version}`, '--notes-from-tag'], { stdio: 'inherit' });
       }
       console.log(`draft release ${tag}: ${assets.map((a) => path.basename(a)).join(', ')}`);
     }

@@ -1,4 +1,4 @@
-// What the memory loses and what it lets in as the real curator keeps filing (docs/context-research.md):
+// What the memory loses and what it lets in as the real curator keeps filing (docs/memory-eval.md):
 //
 //   node scripts/drift-eval.mjs [--runs 2] [--only tern,tern-full,attic,curl,...] [--long] [--bin <folder with xenolith>]
 //

@@ -26,9 +26,7 @@ the tray, browser and HTTP clients.
   `%LOCALAPPDATA%\Xenolith\logs\service.log`.
 - **macOS:** LaunchAgents `dev.xenolith.server` and `dev.xenolith.curator` in
   `~/Library/LaunchAgents`, running `xenolith-service` as you, and the tray's login item
-  `dev.xenolith.tray`. An install over one that used the earlier
-  `dev.xenonet.xenolith.*` labels stops and removes those first, the tray's
-  before any other, so two trays or two servers never run at once.
+  `dev.xenolith.tray`.
 - **Linux:** systemd user units `xenolith.service` and
   `xenolith-curator.service`, running as you (`loginctl enable-linger` keeps
   them up while you are signed out).

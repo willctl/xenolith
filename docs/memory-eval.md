@@ -1,13 +1,25 @@
-# Memory evaluation
+# Test memory behavior
 
-The evaluation checks retrieval, Ask and curation with a fictional shared context folder. The committed fixtures contain synthetic people, projects, hosts and dates.
+Run these commands from the repository root with a development build.
+Each evaluation works on a temporary copy of a fictional library.
 
-Run npm run eval for deterministic search and fake-model checks. Use --set synthetic-hard --tier search for harder retrieval questions. Live Ask and curator runs use --live and consume model calls. scripts/eval-compare.mjs compares per-question results.
+| Check | Command | What to inspect |
+| --- | --- | --- |
+| Retrieval and filing | `npm run eval` | Evidence recall, rank, expected page edits and refusals |
+| Harder queries | `npm run eval -- --set synthetic-hard --tier search` | Where the first supporting result appears |
+| Behavior suites | `npm test` | The real CLI, service, installer and UI with simulated inputs |
 
-Two more use the real curator and fresh sessions: node scripts/stale-eval.mjs for facts that changed (docs/stale-facts.md), and node scripts/drift-eval.mjs for facts that repeated filing should leave alone and for planted ones (docs/context-research.md). node scripts/start-eval.mjs compares what a session's start costs, and whether it still serves the session, between two builds. All three need Claude Code signed in, take --runs, and write under .tmp/.
+## Live evaluations
 
-Search reports evidence recall and reciprocal rank. Ask checks facts, source reads, citations and abstention. Curation checks updates, history, duplicate notes, source trust, injected instructions and refusal of secrets. The fake model checks plumbing; it does not prove the real model resists poisoning.
+Live calls use the signed-in model account and may incur charges. Use an isolated
+home and a test account. Keep the installed service and its credentials separate.
 
-Every run uses a temporary copy of the folder. Reports go to .tmp/eval/. Optional private questions belong in eval/local/, which Git ignores. Do not commit snapshots of a private folder, answers, account identifiers, provider receipts, or machine-specific reports.
+- Use `--live` for Ask and curator evaluations. Check source reads, citations
+  and whether Ask declines to answer when evidence is missing.
+- `node scripts/stale-eval.mjs` checks [replaced facts](stale-facts.md).
+- `node scripts/drift-eval.mjs` checks what survives repeated filing and whether
+  an untrusted note can introduce a false claim.
+- `node scripts/start-eval.mjs` compares the context and token cost of two builds.
 
-Live evaluation uses a separate model sign-in and home. Do not run it against the installed service or change its authentication. See the isolated verification skill for end-to-end behavior checks.
+Keep reports under `.tmp/` and private question sets in `eval/local/`.
+Commit only synthetic fixtures. Never commit a real library or model transcript.

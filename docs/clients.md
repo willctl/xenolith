@@ -1,7 +1,7 @@
 # Connect a remote client
 
-Pairing commands require Xenolith 2.6.0 or later. The release
-archives for 2.5.0 support [manual setup](#manual-setup-and-server-configuration).
+Use `xenolith pair` on the server and `xenolith remote connect` on the client.
+If your build lacks those commands, use [manual setup](#manual-setup-and-server-configuration).
 
 For Git projects with subagents, use [automatic project access](projects.md).
 To open the UI, follow [browser pairing](access.md#pair-a-browser).
@@ -87,7 +87,7 @@ Run Xenolith on a trusted machine. Give each client its own grant. The
 client needs the `xenolith` executable and curl 7.84 or later. It needs no
 local service or copy of the shared context.
 
-For an existing reverse proxy or the 2.5.0 release, keep the service on loopback. In a dedicated HTTPS
+For an existing reverse proxy, keep the service on loopback. In a dedicated HTTPS
 virtual host with a certificate your clients trust, forward only the exact
 MCP path. For example, inside an nginx TLS server block:
 

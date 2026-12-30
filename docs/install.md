@@ -7,22 +7,19 @@ For a computer that only needs access to an existing server, follow
 
 ## Where to find a build
 
-New builds use [Xenolith releases](https://github.com/willctl/xenolith/releases).
-Until the first standalone release, the installers use the original
-[2.6.0 archives](https://github.com/willctl/xenonet/releases/tag/xenolith-v2.6.0)
-for Linux and Windows and the [2.5.0 archives](https://github.com/willctl/xenonet/releases/tag/xenolith-v2.5.0)
-for macOS. For 2.5.0, see [manual client setup](clients.md#manual-setup-and-server-configuration).
-
-Older binaries check XenoNet for updates. When a standalone release is
-available, run the [installer](../README.md#install) once to switch update
-sources. You can also [build from source](development.md).
+The [quick installer](../README.md#install) selects a published build.
+For a manual install, choose the [Xenolith release](https://github.com/willctl/xenolith/releases)
+that includes your platform. The current binary downloads are
+[Linux and Windows](https://github.com/willctl/xenonet/releases/tag/xenolith-v2.6.0)
+and [macOS](https://github.com/willctl/xenonet/releases/tag/xenolith-v2.5.0).
+For features available only in source, follow the [build instructions](development.md).
 
 ## Install from an archive
 
 1. Open the release for your version from the links above.
    Choose `darwin-arm64` for Apple silicon, `darwin-x64` for Intel Macs,
    `linux-x64` for Linux or `win32-x64` for Windows.
-2. Check the archive against `SHA256SUMS`. The [release notes](releases/)
+2. Check the archive against `SHA256SUMS`. The notes on the release page
    include platform requirements and verification commands.
 3. Extract it. In the extracted directory, run `./xenolith install` on
    macOS or Linux, or `.\xenolith.exe install` in Windows PowerShell.
@@ -70,7 +67,7 @@ the app's configuration. Approve Codex hooks in the app or through `/hooks`.
 | Reconnect apps after a configuration change | `xenolith update --reinstall` |
 
 Restart connected apps to load the updated plugin. Updates keep your tool
-approval choice. See [upgrade a 1.x library](upgrade.md) for older installations.
+approval choice. If `xenolith doctor` reports a pending folder upgrade, preview it with `xenolith upgrade`. Back up the library before applying it with `xenolith upgrade --run`.
 
 ## Uninstall
 

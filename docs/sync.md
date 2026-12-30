@@ -6,7 +6,7 @@ space's chain shares it with keeps a copy, where its sessions read pages and
 leave notes as usual. Its notes and its edits of the copy go to the curator;
 the curator's pages, removals and the last 7 days of its log come back to every
 member as soon as they change. Sync is `xenolith/sync/2` over QUIC (iroh), in
-the service alone, and starts once the upgrade from 1.x has run.
+the service. Resolve any folder upgrade reported by `xenolith doctor` before syncing.
 
 ## Join with an invite
 
@@ -136,7 +136,3 @@ you make in a follower's copy is a proposal to the root, never a write.
 `xenolith root follow` sets [the default space](access.md#the-default-space) to the
 address the followed memory has here, such as `machine:local~l5goue`.
 `xenolith spaces default` sets it to any other space.
-
-1.x's sync (`/sync/v1`, peer tokens, pairing) is gone, and 1.x and 2.x don't
-sync with each other. `xenolith doctor` names the files 1.x left; 2.0 never
-deletes them.

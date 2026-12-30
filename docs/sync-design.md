@@ -67,7 +67,7 @@ over it, since a new key is a new identity to every peer.
 `xenolith-service` runs an iroh endpoint keyed by the transport key, on UDP
 47851 by default (`sync.bind` in `config.json`). It opens only once a space
 is shared with another Xenolith or followed from one, or an invite or a join
-needs it, and only once the upgrade from 1.x has run. It uses no relay and
+needs it, and only when the library is ready. It uses no relay and
 no mDNS unless `sync.relays` (https URLs) or `sync.mdns` names them, and
 never n0's by default. `sync.endpoint: "off"` keeps it closed.
 
@@ -272,8 +272,7 @@ settings. Ask runs on the machine where it's asked, on that machine's copy.
 
 ## Related
 
-- [Sync between machines](sync.md) and
-  [From 1.x to 2.0](upgrade.md)
+- [Sync between machines](sync.md)
 - [FORMAT.md](../FORMAT.md): the folder, the space marker and the `~` folders
 - XenoNet's [network.md](https://github.com/willctl/xenonet/blob/main/docs/design/network.md) (link/2, join/2,
   holders, `forward(alpn)`), [authorization.md](https://github.com/willctl/xenonet/blob/main/docs/design/authorization.md)

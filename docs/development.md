@@ -4,13 +4,11 @@ Run commands from the repository root unless a step names another directory.
 Install Node.js 20 or later and Rust through rustup, then run `npm ci`.
 See [implementation rules and tests](invariants.md) for the checks that cover each feature.
 
-For history before the split, see the [original source](https://github.com/willctl/xenonet/tree/07242657f4d104361089b70d3610b86949c68cc4/xenolith).
-
 ## Where things are
 
 - `rust/`: the programs that ship, in their own workspace and `Cargo.lock`. `crates/core`
   (xenolith-core: the folder, curator, held changes, search, spaces and their chains, the
-  upgrade from 1.x, grants and access, on xenolib-id, -log, -authz and -harness), `crates/mcp`
+  library upgrades, grants and access, on xenolib-id, -log, -authz and -harness), `crates/mcp`
   (xenolith-mcp: the MCP server's tools, resources and prompts), `crates/cli` (`xenolith`: the
   stdio server, the session hook, the commands and the installer, on the core alone, since the hook starts it for every conversation), `crates/service`
   (`xenolith-service`: the HTTP service, the window API, the curator and the Windows service),
@@ -74,22 +72,19 @@ Run `npm ci` and `npm run install-local` from the repository root. Pass installe
 
 ## Releases
 
-A release is a tag `xenolith-v<version>` and four archives, built by
-`.github/workflows/xenolith-release.yml`. Each archive holds one folder, `xenolith-<version>-<target>/`
-(targets darwin-arm64, darwin-x64, linux-x64, win32-x64), that `xenolith install` installs from.
-
-1. Set the version in `package.json` and `rust/Cargo.toml`, then run `npm install` (the lock file)
-   and `cargo build` in `rust/` (Cargo.lock). Behaviour changes raise the minor version.
-2. Write `docs/releases/<version>.md`: what changed for a person, what they must do, and how to
-   install from the archive on each OS. Use plain language and include the steps you tested.
-3. `node scripts/release-draft.mjs --check` checks the versions and the notes.
-   `node scripts/package.mjs --target <this machine> --verify` builds this machine's archive into
-   `dist/release` and installs it into a fake home (`scripts/verify-archive.mjs`).
-4. Push the tag (`git tag -a xenolith-v1.9.0 -m "Xenolith 1.9.0"`). The workflow runs the checks,
-   builds and verifies the archives, and makes a draft release "Xenolith <version>" with the
-   archives, `SHA256SUMS` and the notes. It never publishes. Run by hand, it uploads the archives
-   as workflow artifacts and makes no release.
-5. Test the archives and publish the draft. Leave existing release files intact.
+1. Set the version in `package.json` and `rust/Cargo.toml`. Refresh the locks
+   with `npm install` and `cargo build` inside the respective workspaces.
+2. Run `node scripts/release-draft.mjs --check` and
+   `node scripts/package.mjs --target <target> --verify`. The archive
+   check uses an isolated home.
+3. Write the release notes in an annotated tag, `xenolith-v<version>`.
+   Describe the user-visible changes, supported platforms and any required
+   action. Push the tag after reviewing the notes and the commit.
+4. The [release workflow](../.github/workflows/xenolith-release.yml) builds
+   and verifies the archives. It creates a draft with the tag notes and
+   `SHA256SUMS`. A manual workflow run produces artifacts only.
+5. Test the downloads and review the draft before publishing. Leave
+   published tags and assets intact.
 
 ## With XenoNet (optional)
 

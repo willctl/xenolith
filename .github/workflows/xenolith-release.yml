@@ -1,7 +1,7 @@
 name: Xenolith release
 # Xenolith's release archives (scripts/package.mjs), one per target, built after the same
 # checks as xenolith.yml. A tag xenolith-v<version> ends in a draft GitHub release "Xenolith
-# <version>" with the archives, SHA256SUMS and docs/releases/<version>.md as its notes; it
+# <version>" with the archives, SHA256SUMS and the annotated tag notes; it
 # leaves publishing to the maintainer.
 # Run by hand, it uploads the archives as workflow artifacts and makes no release.
 on:
@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   # package.json, package-lock.json and rust/Cargo.toml name one version, the tag is
-  # xenolith-v<that version>, and its release notes exist.
+  # xenolith-v<that version>.
   version:
     runs-on: ubuntu-latest
     steps:

@@ -1,6 +1,9 @@
 # Working on Xenolith
 
-Run commands at the repository root. Keep planning notes outside Git.
+Run commands at the repository root. Document current behavior here. Keep
+plans outside the repository and release notes on annotated Git tags.
+Keep application, UI and installer tests here. Shared crate tests belong
+in XenoLib and the cross-app integration suite belongs in XenoNet.
 Use Conventional Commits with a plain subject and a body explaining why.
 Use Will's established author and committer identity and omit trailers.
 Check for concurrent changes before editing or pushing. Never stash or

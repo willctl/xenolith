@@ -106,9 +106,8 @@ not a space.
 Each space folder Xenolith curates, the root included, holds
 `xenolith-space.json`: which chain the folder is, for a reader that wants to
 tie a space to what it's about. It's information only: Xenolith decides
-nothing by it and writes it again when it differs. A folder 1.x left gets
-markers only once the person runs `xenolith upgrade --run`, so a reader can
-meet a space folder without one and shows it by its name.
+nothing by it and writes it again when it differs. Readers should display the folder
+name when a marker is missing.
 
 ```json
 {
@@ -292,7 +291,6 @@ Each note is in one place, which is its status:
 | `inbox/<id>.md` | waiting: pending, retrying or failed, as below |
 | `.curator/done/YYYY/MM/<id>.md` | filed by the curator, with its record in `.curator/audit/YYYY/MM/<id>.json` |
 | `.curator/sent/YYYY/MM/<id>.md` | in a space this machine follows: sent to the space's curator on another machine |
-| `.curator/sync/dead/<id>.md` | refused for good by a curator under 1.x's sync; 2.0 writes none, and `xenolith doctor` names them |
 
 A waiting note's queue state is `.curator/state/<id>.json`, when the curator
 has tried it: `attempts` (a number), `lastError`, `nextAt` (when it is tried
@@ -301,10 +299,7 @@ No file, or `attempts` 0, is pending; `attempts` above 0 is retrying; `dead`
 is failed.
 
 A sent note's file starts with one line before its frontmatter,
-`<!-- sent to key:<the curator's context key id> at <time> -->`. A note 1.x
-sent starts with `<!-- sent to <peer> at <time>: <the curator's answer as
-JSON> -->`, and one it was refused with `<!-- refused by <peer> at <time>:
-<reason> -->`.
+`<!-- sent to key:<the curator's context key id> at <time> -->`.
 
 `context_read` of `note:<id>` puts one status line before the note's text:
 
