@@ -35,7 +35,7 @@ pub struct Places {
     pub personal_market: PathBuf,
     pub codex_config: PathBuf,
     pub codex_agents: PathBuf,
-    /// Codex's own hooks file, where its hooks go (files::codex_hooks_set).
+    /// Existing user hooks retain their positions and approvals.
     pub codex_hooks: PathBuf,
     pub claude_md: PathBuf,
     pub claude_settings: PathBuf,
@@ -59,7 +59,7 @@ impl Places {
         let service_dir = data.join("service");
         let market = data.join("marketplace");
         let codex_home = env.get("CODEX_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| home.join(".codex"));
-        let claude_dir = home.join(".claude");
+        let claude_dir = env.get("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| home.join(".claude"));
         Places {
             config: app.config_file(),
             state: app.install_state(),

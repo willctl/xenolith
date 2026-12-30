@@ -1,0 +1,13 @@
+{
+  "name": "xenolith",
+  "owner": {
+    "name": "willctl"
+  },
+  "plugins": [
+    {
+      "name": "xenolith",
+      "source": "./plugin",
+      "description": "Search project notes, save decisions and resume work across sessions with Xenolith."
+    }
+  ]
+}

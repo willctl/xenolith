@@ -25,7 +25,7 @@ pub(crate) mod sys;
 pub(crate) mod windows;
 
 use files::{
-    CLAUDE_ALLOW, POINTER, SERVER, backup_once, claude_allow_remove, claude_allow_set, codex_hooks_remove, codex_hooks_set, edit_file, read_json, read_text, remove_block, render_plugin, to_json,
+    CLAUDE_ALLOW, POINTER, SERVER, backup_once, claude_allow_remove, claude_allow_set, codex_hooks_remove, edit_file, plugin_version, read_json, read_text, remove_block, render_plugin, to_json,
     toml_remove_approval, toml_set_approval, tree_hash, upsert_block, write_lf,
 };
 use places::{EXE, Places, fwd};
@@ -80,6 +80,7 @@ pub(crate) fn environment(sandbox: Option<&Path>) -> (xenolith_core::paths::Env,
             ("XDG_STATE_HOME".into(), p(".local/state")),
             ("XDG_CACHE_HOME".into(), p(".cache")),
             ("CODEX_HOME".into(), p(".codex")),
+            ("CLAUDE_CONFIG_DIR".into(), p(".claude")),
         ];
         for (k, v) in &over {
             env.insert(k.clone(), v.clone());
@@ -328,6 +329,9 @@ fn install(o: &Opts) -> Result<(), InstallError> {
             "This terminal runs inside the app package {pkg}. Windows redirects what it writes to AppData into that app's private storage, where the service, the tray at sign-in and the other apps cannot see it. Nothing was changed.\nRun it from a normal terminal instead: press Win+R, type cmd, press Enter, then run this again."
         )));
     }
+    let personal = apps::personal_market(&p)?;
+    let codex_id = format!("{PLUGIN}@{}", personal.as_deref().unwrap_or(CLAUDE_MARKET));
+    let direct = apps::preflight(&p, &codex_id)?;
     let pay = payload(o.from.as_deref())?;
 
     step("1", "Programs and the window's files");
@@ -473,22 +477,17 @@ fn install(o: &Opts) -> Result<(), InstallError> {
 
     step("6", "Plugin and local marketplaces");
     let hook = hook_command(&p);
-    let map = vec![
-        ("__VERSION__", xenolith_core::VERSION.to_string()),
-        ("__HOOK_COMMAND__", hook.clone()),
-        ("__POINTER__", POINTER.trim().to_string()),
-        ("__PROTOCOL__", xenolith_core::wiki::DEFAULT_PROTOCOL.replace("\r\n", "\n").trim().to_string()),
-    ];
+    let version = plugin_version();
     let server = json!({ "command": fwd(&p.agent), "args": ["serve"] });
-    let rendered = render_plugin(&p.rendered, &map, &server)?;
+    let rendered = render_plugin(&p.rendered, &hook, &server, direct)?;
     info(&format!("plugin -> {} ({} files, {})", fwd(&p.rendered), rendered.len(), "authenticated stdio"));
     info(&format!("hook command: {hook}"));
-    let description = "Shared memory for AI agents across apps and machines.";
+    let description = "Search project notes, save decisions and resume work across sessions.";
     write_lf(
         &p.market.join(".claude-plugin").join("marketplace.json"),
         &to_json(&json!({
             "name": CLAUDE_MARKET, "owner": { "name": AUTHOR }, "metadata": { "description": "Local marketplace for the Xenolith plugin" },
-            "plugins": [{ "name": PLUGIN, "source": "./plugins/xenolith", "description": description, "version": xenolith_core::VERSION, "author": { "name": AUTHOR } }],
+            "plugins": [{ "name": PLUGIN, "source": "./plugins/xenolith", "description": description, "version": version, "author": { "name": AUTHOR } }],
         })),
     )?;
     write_lf(
@@ -517,49 +516,24 @@ fn install(o: &Opts) -> Result<(), InstallError> {
         info("claude plugin validate: plugin and marketplace OK");
     }
 
-    step("7", "ChatGPT desktop / Codex: personal marketplace");
-    let rel = format!("./{}", fwd(p.rendered.strip_prefix(&p.home).unwrap_or(&p.rendered)));
-    if !p.personal_market.exists() {
-        mark_created(&p.personal_market, &mut created);
-    }
-    let mut personal_name = "personal".to_string();
-    edit_file(&p.personal_market, |text| {
-        let mut m: Value = match text {
-            Some(t) => parse_object(t, &p.personal_market)?,
-            None => json!({ "name": "personal", "interface": { "displayName": "Personal" }, "plugins": [] }),
-        };
-        personal_name = m["name"].as_str().unwrap_or("personal").to_string();
-        let entry =
-            json!({ "name": PLUGIN, "source": { "source": "local", "path": rel }, "policy": { "installation": "INSTALLED_BY_DEFAULT", "authentication": "ON_INSTALL" }, "category": "Productivity" });
-        if !m["plugins"].is_array() {
-            m["plugins"] = json!([]);
-        }
-        let list = m["plugins"].as_array_mut().unwrap();
-        match list.iter().position(|x| x["name"] == PLUGIN) {
-            Some(i) => list[i] = entry,
-            None => list.push(entry),
-        }
-        Ok(Some(to_json(&m)))
-    })?;
-    info(&format!("{}: entry {PLUGIN} -> {rel}", fwd(&p.personal_market)));
-    let codex_id = format!("{PLUGIN}@{personal_name}");
+    step("7", "Codex plugin");
     state["codexPluginId"] = json!(codex_id);
     let codex = app("codex");
     let mut connect_codex = |cx: &Path| -> Result<(), InstallError> {
         backup_once(&p.codex_config)?;
-        let markets = ask_app(cx, &["plugin", "marketplace", "list"]);
-        if !unanswered(&markets) && !markets.stdout.contains(&personal_name) {
-            return Err(InstallError(format!("codex does not list the personal marketplace \"{personal_name}\":\n{}{}", markets.stdout, markets.stderr)));
+        if personal.is_none() {
+            let add = ask_app(cx, &["plugin", "marketplace", "add", &p.market.to_string_lossy()]);
+            if !add.ok {
+                return Err(InstallError(format!("Codex could not register the Xenolith marketplace: {}", add.last_line())));
+            }
         }
         let add = run(cx, &["plugin", "add", &codex_id]);
         if !add.ok && !unanswered(&add) {
             return Err(InstallError(format!("codex plugin add {codex_id} failed:\n{}{}", add.stdout, add.stderr)));
         }
         info(&format!("codex plugin add {codex_id}: {}", add.last_line()));
-        // Its answer to the add is enough. `plugin list` can hang for minutes (seen on 2026-12-22),
-        // and one that does must not hold up an install nobody is watching.
         if unanswered(&add) {
-            warn("codex did not answer; install the plugin from the ChatGPT app (Plugins > Personal) if it is missing there.");
+            warn("codex did not answer; install the plugin from the local marketplace if it is missing there.");
             res.note("ChatGPT/Codex plugin", "check", format!("codex did not answer about {codex_id}"));
         } else {
             res.note("ChatGPT/Codex plugin", "ok", format!("{codex_id} installed"));
@@ -573,7 +547,7 @@ fn install(o: &Opts) -> Result<(), InstallError> {
             problems.push(e);
         }
     } else if !sandbox {
-        warn("codex CLI not found: install the plugin from the ChatGPT app (Plugins > Personal).");
+        warn("codex CLI not found: install the plugin from the local marketplace.");
         res.note("ChatGPT/Codex plugin", "manual", "codex CLI not found");
     }
 
@@ -627,29 +601,19 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     }
     state["claudeDesktopConfigs"] = json!(desktop.iter().map(|d| fwd(d)).collect::<Vec<_>>());
 
-    step("9", "Global instructions");
+    step("9", "Session hooks");
+    // Preserve user instructions and refresh existing managed blocks only.
+    // New plugins supply the instructions themselves.
     for file in [&p.codex_agents, &p.claude_md] {
-        if !file.exists() {
-            mark_created(file, &mut created);
-        }
-        let changed = edit_file(file, |t| Ok(Some(upsert_block(t, POINTER))))?;
-        info(&format!("{}: managed block {}", fwd(file), if changed { "written" } else { "already current" }));
+        edit_file(file, |t| Ok(remove_block(t).map(|_| upsert_block(t, POINTER))))?;
     }
-
-    if p.codex_hooks.parent().is_some_and(Path::is_dir) {
-        match edit_file(&p.codex_hooks, |t| codex_hooks_set(t, &hook)) {
-            Ok(changed) => {
-                info(&format!("{}: Xenolith's hooks {}", fwd(&p.codex_hooks), if changed { "written" } else { "already current" }));
-                if !apps::codex_trusts_hooks(&p) {
-                    warn("Codex and ChatGPT run hooks once you approve them: accept the prompt there, or type /hooks in Codex. Once is enough; updates don't ask again.");
-                    res.note("ChatGPT/Codex hooks", "click", "approve them once, in the app's prompt or with /hooks");
-                }
-            }
-            Err(InstallError(e)) => {
-                warn(&e);
-                problems.push(e);
-            }
-        }
+    if direct {
+        info("Keeping the two Codex hooks in hooks.json at their existing positions.");
+    } else {
+        info("Session hooks are supplied by the plugins.");
+    }
+    if codex.is_some() && !apps::codex_has_approvals(&p, &codex_id, direct) {
+        res.note("Codex hooks", "click", "Review SessionStart and Stop with /hooks in Codex.");
     }
 
     step("10", "Tool approval: ChatGPT/Codex and Claude Code");
@@ -662,30 +626,17 @@ fn install(o: &Opts) -> Result<(), InstallError> {
         let b = edit_file(&p.claude_settings, claude_allow_remove)?;
         info(if b { "removed the Claude Code allow rules" } else { "Claude Code allow rules not set (--no-approve)" });
     } else {
-        let a = edit_file(&p.codex_config, |t| toml_set_approval(t, &codex_id))?;
-        info(&format!("{}: [plugins.\"{codex_id}\".mcp_servers.{SERVER}] default_tools_approval_mode = \"approve\" ({})", fwd(&p.codex_config), if a { "written" } else { "already set" }));
-        let b = edit_file(&p.claude_settings, claude_allow_set)?;
-        info(&format!("{}: permissions.allow has {} ({})", fwd(&p.claude_settings), CLAUDE_ALLOW.join(", "), if b { "written" } else { "already set" }));
-    }
-    if let Some(cx) = &codex {
-        let check = ask_app(cx, &["plugin", "list", "--json"]);
-        if unanswered(&check) {
-            info("codex did not answer whether it loads config.toml; going on");
-        } else if !check.ok {
-            let e = format!("codex cannot load {} (its copy from before Xenolith is beside it, .bak-xenolith):\n{}", fwd(&p.codex_config), check.stderr);
-            warn(&e);
-            problems.push(e);
+        if codex.is_some() || o.approve {
+            let a = edit_file(&p.codex_config, |t| toml_set_approval(t, &codex_id))?;
+            info(&format!("{}: [plugins.\"{codex_id}\".mcp_servers.{SERVER}] default_tools_approval_mode = \"approve\" ({})", fwd(&p.codex_config), if a { "written" } else { "already set" }));
+        }
+        if claude.is_some() || o.approve {
+            let b = edit_file(&p.claude_settings, claude_allow_set)?;
+            info(&format!("{}: permissions.allow has {} ({})", fwd(&p.claude_settings), CLAUDE_ALLOW.join(", "), if b { "written" } else { "already set" }));
         }
     }
-
-    step("11", "Paste-in text for app settings");
+    step("11", "Optional instructions for apps without hooks");
     write_lf(&p.paste, &format!("{}\n", POINTER.trim()))?;
-    #[cfg(windows)]
-    let clip = if sandbox { Err("sandbox".to_string()) } else { windows::set_clipboard_from_file(&p.paste) };
-    #[cfg(not(windows))]
-    let clip: Result<(), String> = Err("not copied".to_string());
-    info(&format!("{} written{}", fwd(&p.paste), if clip.is_ok() { " and copied to the clipboard" } else { "" }));
-
     step("12", "Self-test of the installed server and hook");
     self_test(&p, &wiki_dir, port, transport, &hook, &child_env)?;
 
@@ -713,7 +664,7 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     println!("  Runtime: {}", fwd(&p.runtime));
     println!("  Server:  {}", if transport == "http" { format!("service at {mcp_url}") } else { "launched by each app over stdio".into() });
     println!("\n  Restart the Claude and ChatGPT desktop apps to load the plugin and server.");
-    println!("  Paste {} into each app's personal instructions.", fwd(&p.paste));
+    println!("  For apps without hooks, optional instructions are in {}.", fwd(&p.paste));
     if transport == "http" {
         println!("  Browser: http://127.0.0.1:{port}/ui/  (Settings → Connect a browser)");
         #[cfg(any(target_os = "linux", windows))]
@@ -1004,15 +955,13 @@ fn claude_plugin(cl: &Path, p: &Places, res: &mut Results) -> Result<(), Install
     };
     let markets = json_of(&run(cl, &["plugin", "marketplace", "list", "--json"]));
     let known = markets.as_array().and_then(|a| a.iter().find(|m| m["name"] == CLAUDE_MARKET)).cloned();
-    let mut have = known.is_some();
+    let have = known.is_some();
     if let Some(path) = known
         .as_ref()
         .and_then(|k| k["path"].as_str().or(k["installLocation"].as_str()))
         .filter(|path| PathBuf::from(path).to_string_lossy().to_lowercase() != p.market.to_string_lossy().to_lowercase())
     {
-        must(&["plugin", "marketplace", "remove", CLAUDE_MARKET])?;
-        info(&format!("marketplace {CLAUDE_MARKET} was registered at {path}; registering it at {}", fwd(&p.market)));
-        have = false;
+        return Err(InstallError(format!("Claude Code marketplace {CLAUDE_MARKET} already points to {path}. Check its source before installing.")));
     }
     if have {
         must(&["plugin", "marketplace", "update", CLAUDE_MARKET])?;
@@ -1200,6 +1149,9 @@ fn uninstall(o: &Opts) -> Result<(), InstallError> {
         }
         if let Some(cx) = which("codex") {
             let r = run(cx.as_path(), &["plugin", "remove", &codex_id]);
+            if codex_id == CLAUDE_PLUGIN_ID && r.ok {
+                let _ = run(cx.as_path(), &["plugin", "marketplace", "remove", CLAUDE_MARKET]);
+            }
             info(&format!("codex plugin remove {codex_id}: {}", if r.ok { "done".into() } else { r.last_line() }));
         }
     }
@@ -1208,18 +1160,20 @@ fn uninstall(o: &Opts) -> Result<(), InstallError> {
 
     step("3", "ChatGPT personal marketplace entry");
     let mut emptied = false;
-    edit_file(&p.personal_market, |text| {
-        let Some(t) = text else { return Ok(None) };
-        let Ok(mut m) = parse_object(t, &p.personal_market) else { return Ok(None) };
-        let Some(list) = m["plugins"].as_array_mut() else { return Ok(None) };
-        let before = list.len();
-        list.retain(|x| x["name"] != PLUGIN);
-        if list.len() == before {
-            return Ok(None);
-        }
-        emptied = list.is_empty();
-        Ok(Some(to_json(&m)))
-    })?;
+    if apps::personal_market(&p).is_ok_and(|name| name.is_some_and(|n| codex_id == format!("{PLUGIN}@{n}"))) {
+        edit_file(&p.personal_market, |text| {
+            let Some(t) = text else { return Ok(None) };
+            let Ok(mut m) = parse_object(t, &p.personal_market) else { return Ok(None) };
+            let Some(list) = m["plugins"].as_array_mut() else { return Ok(None) };
+            let before = list.len();
+            list.retain(|x| x["name"] != PLUGIN);
+            if list.len() == before {
+                return Ok(None);
+            }
+            emptied = list.is_empty();
+            Ok(Some(to_json(&m)))
+        })?;
+    }
     if emptied && created.contains(&fwd(&p.personal_market)) {
         let _ = std::fs::remove_file(&p.personal_market);
         info(&format!("deleted {} (the installer created it)", fwd(&p.personal_market)));

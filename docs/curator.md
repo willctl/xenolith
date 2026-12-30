@@ -39,8 +39,8 @@ for automatic worker connections. That pass runs independently of note filing.
   (`%LOCALAPPDATA%\Xenolith\curator\codex-home`) with `--ignore-user-config`,
   `--ephemeral` and `--sandbox read-only`. It disables plugins, hooks, apps,
   memories, shell and multi-agent tools, and turns web search off. It needs a
-  separate home because Codex always loads `~/.codex/AGENTS.md` (our pointer) and
-  has no switch to stop that. That home's `auth.json` is a link to your own, so
+  separate home to keep your `~/.codex/AGENTS.md` instructions out of curator runs.
+  That home's `auth.json` is a link to your own, so
   one `codex login` serves both. On Windows, where a link needs extra rights,
   the curator's Codex may need a sign-in of its own (`xenolith sign-in codex`).
 - **Structured output.** The model returns an edit plan (a JSON schema) with

@@ -1,21 +1,58 @@
 {
   "name": "xenolith",
-  "version": "__VERSION__",
-  "description": "Share decisions, preferences and project history across AI agents through MCP. Xenolith organizes notes into searchable Markdown pages.",
+  "version": "2.6.1",
+  "description": "Search project notes, save decisions and resume work across sessions with Xenolith.",
   "author": {
     "name": "willctl"
   },
-  "keywords": ["memory", "shared-context", "mcp", "markdown", "shared-memory", "agents"],
+  "keywords": [
+    "memory",
+    "shared-context",
+    "mcp",
+    "markdown",
+    "shared-memory",
+    "agents"
+  ],
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
-  "hooks": { "hooks": {} },
+  "hooks": {
+    "hooks": {
+      "SessionStart": [
+        {
+          "matcher": "startup|resume|clear|compact",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "xenolith hook",
+              "timeout": 15,
+              "statusMessage": "Opening Xenolith"
+            }
+          ]
+        }
+      ],
+      "Stop": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "xenolith hook stop",
+              "timeout": 10
+            }
+          ]
+        }
+      ]
+    }
+  },
   "interface": {
     "displayName": "Xenolith",
-    "shortDescription": "Shared memory for AI agents across apps and machines",
-    "longDescription": "Save a decision in Claude Code and ask Codex why you made it. Agents can search notes as soon as you save them. A curator organizes them into Markdown pages. Keep projects in separate spaces and choose which spaces to share with other machines.",
+    "shortDescription": "Project notes across sessions",
+    "longDescription": "Search project notes, save decisions and resume work across sessions with Xenolith.",
     "developerName": "willctl",
     "category": "Productivity",
-    "capabilities": ["Read", "Write"],
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
     "defaultPrompt": [
       "What changed on this project since my last session?",
       "Find the decision we made last week and show me the source",

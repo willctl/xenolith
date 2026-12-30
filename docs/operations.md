@@ -68,9 +68,9 @@ folder in your home. On Windows:
 | `%LOCALAPPDATA%\Xenolith\marketplace\` | local marketplace (Claude and Codex formats) and the rendered plugin |
 | `%LOCALAPPDATA%\Xenolith\paste-into-app-settings.md` | the pointer text, for app personal-instruction settings |
 | `~/Xenolith/` | the shared context (a folder of your documents, not app data) |
-| `~/.agents/plugins/marketplace.json` | ChatGPT and Codex personal marketplace entry (Codex's folder) |
-| `~/.codex/config.toml` | `[plugins."xenolith@personal".mcp_servers.xenolith]` auto-approval |
-| `~/.codex/AGENTS.md`, `~/.claude/CLAUDE.md` | managed `XENOLITH` instruction block |
+| `~/.codex/config.toml` | Codex plugin registration and optional MCP tool approval under `plugins."xenolith@xenolith-local"` |
+| `~/.agents/plugins/marketplace.json`, `~/.codex/hooks.json` | Existing personal marketplace entries and matching hook pairs stay in place on update |
+| `~/.codex/AGENTS.md`, `~/.claude/CLAUDE.md` | Only existing managed `XENOLITH` blocks are refreshed |
 | `claude_desktop_config.json` (MSIX: `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude`) | `mcpServers.xenolith` for ordinary Claude desktop chats |
 
 On Linux the same files go to the XDG folders (`~/.config/xenolith`,

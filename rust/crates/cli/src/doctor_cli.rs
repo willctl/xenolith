@@ -1,8 +1,5 @@
-//! `xenolith doctor [--json]`: where the upgrade from 1.x stands, and what 1.x left that 2.0
-//! doesn't read and never deletes (xenolith_core::upgrade::leftovers), for the person to delete
-//! once they no longer want a way back to 1.x. And whether each app still has this version's plugin
-//! and hooks (install::apps). Reads only. Exits 1 when the upgrade can't be read
-//! or stopped part way.
+//! Read-only checks for the library, upgrade state and app registrations.
+//! Codex makes the final trust decision when it loads the hooks.
 
 use crate::access_cli::root;
 use serde_json::{Value, json};
@@ -17,7 +14,7 @@ pub fn run(args: &[String]) -> ! {
     let left = upgrade::leftovers(&paths, &root());
     let default = xenolith_core::spaces::default_here(&root());
     let places = crate::install::places::Places::new(&xenolith_core::paths::process_env());
-    let apps = crate::install::apps::check(&places, xenolith_core::VERSION);
+    let apps = crate::install::apps::check(&places);
     let ok = matches!(up["stage"].as_str(), Some("waiting" | "fresh" | "done"));
     if json_out {
         let left: Vec<Value> = left.iter().map(|l| json!({ "what": l.what, "path": wiki::disp(&l.path) })).collect();
@@ -40,9 +37,8 @@ pub fn run(args: &[String]) -> ! {
     }
     for a in &apps {
         match &a.problem {
-            None => println!("  {}: connected", a.name),
-            Some(problem) if problem.contains("approve") => println!("! {}: {problem}", a.name),
-            Some(problem) => println!("! {}: {problem}. `{} update --reinstall` connects it again", a.name, xenolith_core::agents::xenolith()),
+            None => println!("  {}: configured", a.name),
+            Some(problem) => println!("! {}: {problem}", a.name),
         }
     }
     if left.is_empty() {

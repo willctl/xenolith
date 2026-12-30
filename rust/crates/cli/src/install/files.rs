@@ -6,7 +6,7 @@
 use super::places::fwd;
 use super::{InstallError, info};
 use regex::Regex;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -131,7 +131,7 @@ fn header_re(plugin_id: &str) -> Regex {
     Regex::new(&format!(r#"^\[\s*plugins\s*\.\s*"{}"\s*\.\s*mcp_servers\s*\.\s*"?{}"?\s*\]\s*(#.*)?$"#, regex::escape(plugin_id), regex::escape(SERVER))).unwrap()
 }
 
-fn parse_toml(text: &str) -> Result<toml::Table> {
+pub(super) fn parse_toml(text: &str) -> Result<toml::Table> {
     text.parse::<toml::Table>().map_err(|e| InstallError(format!("Refusing to write config.toml: the result would not be valid TOML ({}).", e.to_string().lines().next().unwrap_or(""))))
 }
 
@@ -246,66 +246,27 @@ pub fn claude_allow_remove(text: Option<&str>) -> Result<Option<String>> {
 
 // ---------------------------------------------------------------- Codex's hooks
 
-/// Whether a hook command is Xenolith's (`hook`: the one this install uses), at any path.
-fn is_ours(command: &str, hook: &str) -> bool {
-    let program = command.trim_end_matches(" stop").trim_end_matches(" hook").trim_matches(['\'', '"']);
-    command.starts_with(hook) || (command != program && (program.ends_with("/xenolith") || program.ends_with("/xenolith.exe")))
-}
-
-/// ~/.codex/hooks.json with Xenolith's hooks, everything else as it was. They are not in the Codex
-/// plugin because Codex trusts a plugin's hooks by a hash of all its files: every release changed it,
-/// and turned the hooks off until the person approved them again. A hook here is trusted by what it
-/// is, so one approval lasts. Ones that are right are left in place: their position is part of what
-/// was approved.
-pub fn codex_hooks_set(text: Option<&str>, hook: &str) -> Result<Option<String>> {
-    let ours: Value = serde_json::from_str(PLUGIN_FILES.iter().find(|(f, _)| *f == "hooks/hooks.json").map_or("{}", |f| f.1)).unwrap_or_default();
-    let mut ours = ours["hooks"].clone();
-    ours.as_object_mut().unwrap().remove("PreToolUse");
-    deep_replace(&mut ours, &[("__HOOK_COMMAND__", hook.to_string())]);
-    let right: Vec<Value> = ours.as_object().into_iter().flat_map(|o| o.values()).filter_map(Value::as_array).flatten().cloned().collect();
-    let mut c = codex_hooks_without(text, hook, &right)?;
-    for (event, groups) in ours.as_object().into_iter().flatten() {
-        if !c["hooks"][event].is_array() {
-            c["hooks"][event] = json!([]);
-        }
-        let list = c["hooks"][event].as_array_mut().unwrap();
-        for g in groups.as_array().into_iter().flatten() {
-            if !list.contains(g) {
-                list.push(g.clone());
+/// Uninstall only the exact commands installed here. Other handlers may share their matcher.
+pub fn codex_hooks_remove(text: &str, hook: &str) -> Result<Option<String>> {
+    let mut doc: Value = serde_json::from_str(text).map_err(|e| InstallError(format!("Invalid Codex hooks.json ({e})")))?;
+    let Some(events) = doc.get_mut("hooks").and_then(Value::as_object_mut) else { return Ok(Some(text.into())) };
+    for (event, cmd) in [("SessionStart", hook.to_owned()), ("Stop", format!("{hook} stop"))] {
+        if let Some(groups) = events.get_mut(event).and_then(Value::as_array_mut) {
+            groups.retain_mut(|group| {
+                let Some(items) = group.get_mut("hooks").and_then(Value::as_array_mut) else { return true };
+                let before = items.len();
+                items.retain(|h| h["command"] != cmd);
+                before == 0 || !items.is_empty()
+            });
+            if groups.is_empty() {
+                events.remove(event);
             }
         }
     }
-    Ok(Some(to_json(&c)))
-}
-
-/// The file without Xenolith's hooks, or None when nothing else is in it.
-pub fn codex_hooks_remove(text: &str, hook: &str) -> Result<Option<String>> {
-    let c = codex_hooks_without(Some(text), hook, &[])?;
-    let empty = c.as_object().is_none_or(|o| o.iter().all(|(k, v)| k == "hooks" && v.as_object().is_some_and(Map::is_empty)));
-    Ok((!empty).then(|| to_json(&c)))
-}
-
-/// `keep`: the hooks of Xenolith's to leave in place.
-fn codex_hooks_without(text: Option<&str>, hook: &str, keep: &[Value]) -> Result<Value> {
-    let mut c: Value = match text.filter(|t| !t.trim().is_empty()) {
-        Some(t) => serde_json::from_str(t).map_err(|e| InstallError(format!("Codex's hooks.json is not valid JSON ({e})")))?,
-        None => json!({}),
-    };
-    if !c.is_object() || !(c["hooks"].is_null() || c["hooks"].is_object()) {
-        return Err(InstallError("Codex's hooks.json is not in the form Codex reads".into()));
+    if doc.as_object().is_some_and(|m| m.len() == 1 && doc["hooks"] == json!({})) {
+        return Ok(None);
     }
-    if c["hooks"].is_null() {
-        c["hooks"] = json!({});
-    }
-    let events = c["hooks"].as_object_mut().unwrap();
-    for groups in events.values_mut().filter_map(Value::as_array_mut) {
-        groups.retain(|g| {
-            let mut commands = g["hooks"].as_array().into_iter().flatten().filter_map(|h| h["command"].as_str()).peekable();
-            keep.contains(g) || commands.peek().is_none() || !commands.all(|cmd| is_ours(cmd, hook))
-        });
-    }
-    events.retain(|_, g| g.as_array().is_none_or(|g| !g.is_empty()));
-    Ok(c)
+    Ok(Some(to_json(&doc)))
 }
 
 // ---------------------------------------------------------------- the plugin
@@ -321,16 +282,22 @@ pub const PLUGIN_FILES: [(&str, &str); 5] = [
 
 pub const POINTER: &str = include_str!("../../../../../protocol/POINTER.md");
 
-fn deep_replace(v: &mut Value, map: &[(&str, String)]) {
-    match v {
-        Value::String(s) => {
-            for (k, r) in map {
-                *s = s.replace(k, r);
+/// Plugin metadata has its own release cadence. Replacing the runtime at the
+/// same path must not change the files Codex uses to review a plugin hook.
+pub fn plugin_version() -> String {
+    let manifest: Value = serde_json::from_str(include_str!("../../../../../plugin/.codex-plugin/plugin.json")).expect("embedded plugin manifest");
+    manifest["version"].as_str().expect("plugin version").to_owned()
+}
+
+fn bind_commands(manifest: &mut Value, hook: &str) {
+    if let Some(events) = manifest.get_mut("hooks").and_then(Value::as_object_mut) {
+        for groups in events.values_mut().filter_map(Value::as_array_mut) {
+            for item in groups.iter_mut().filter_map(|g| g["hooks"].as_array_mut()).flatten() {
+                if let Some(suffix) = item["command"].as_str().and_then(|s| s.strip_prefix("xenolith hook")) {
+                    item["command"] = json!(format!("{hook}{suffix}"));
+                }
             }
         }
-        Value::Array(a) => a.iter_mut().for_each(|x| deep_replace(x, map)),
-        Value::Object(o) => o.values_mut().for_each(|x| deep_replace(x, map)),
-        _ => {}
     }
 }
 
@@ -338,7 +305,7 @@ fn deep_replace(v: &mut Value, map: &[(&str, String)]) {
 /// is exactly the source tree with nothing left unrendered, then swaps it in (so copying into an
 /// existing folder can never nest .claude-plugin/.claude-plugin). `mcp_server` replaces the stdio
 /// template in .mcp.json.
-pub fn render_plugin(dest: &Path, map: &[(&str, String)], mcp_server: &Value) -> Result<Vec<String>> {
+pub fn render_plugin(dest: &Path, hook: &str, mcp_server: &Value, direct: bool) -> Result<Vec<String>> {
     let staging = PathBuf::from(format!("{}.staging-{}", dest.display(), std::process::id()));
     let _ = std::fs::remove_dir_all(&staging);
     let err = |e: std::io::Error| InstallError(format!("cannot render the plugin into {}: {e}", fwd(&staging)));
@@ -348,10 +315,19 @@ pub fn render_plugin(dest: &Path, map: &[(&str, String)], mcp_server: &Value) ->
             to_json(&json!({ "mcpServers": { SERVER: mcp_server } }))
         } else if rel.ends_with(".json") {
             let mut v: Value = serde_json::from_str(&text).map_err(|e| InstallError(format!("plugin template {rel}: {e}")))?;
-            deep_replace(&mut v, map);
+            if rel == "hooks/hooks.json" {
+                bind_commands(&mut v, hook);
+            }
+            if rel == ".codex-plugin/plugin.json" {
+                if direct {
+                    v["hooks"] = json!({"hooks":{}});
+                } else {
+                    bind_commands(&mut v["hooks"], hook);
+                }
+            }
             to_json(&v)
         } else {
-            map.iter().fold(text, |s, (k, r)| s.replace(k, r))
+            text
         };
         static LEFT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"__[A-Z_]+__").unwrap());
         if let Some(m) = LEFT.find(&out) {
@@ -415,35 +391,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn codex_hooks_go_beside_the_persons_and_stay_where_they_were_approved() {
-        let hook = "'/home/w/My Apps/runtime/xenolith' hook";
-        let mine = r#"{ "note": "mine", "hooks": { "SessionStart": [{ "hooks": [{ "type": "command", "command": "~/bin/hello" }] }] } }"#;
-        let set = codex_hooks_set(Some(mine), hook).unwrap().unwrap();
-        let v: Value = serde_json::from_str(&set).unwrap();
-        assert_eq!((v["note"].as_str(), v["hooks"]["SessionStart"][0]["hooks"][0]["command"].as_str()), (Some("mine"), Some("~/bin/hello")), "the person's own, first");
-        assert_eq!(v["hooks"]["SessionStart"][1]["hooks"][0]["command"], hook);
-        assert_eq!(v["hooks"]["Stop"][0]["hooks"][0]["command"], format!("{hook} stop"));
-        assert_eq!(codex_hooks_set(Some(&set), hook).unwrap().unwrap(), set, "an update changes nothing");
-        // Installed elsewhere before: replaced, not doubled.
-        let moved = codex_hooks_set(Some(&set), "/opt/x/xenolith hook").unwrap().unwrap();
-        assert_eq!(moved.matches("xenolith hook").count(), 2, "{moved}");
-        assert!(!moved.contains("My Apps"));
-        // An earlier version's form of ours is replaced as well.
-        let old = set.replace("\"timeout\": 15", "\"timeout\": 5");
-        assert_ne!(old, set);
-        assert_eq!(codex_hooks_set(Some(&old), hook).unwrap().unwrap(), set);
-        assert_eq!(serde_json::from_str::<Value>(&codex_hooks_remove(&set, hook).unwrap().unwrap()).unwrap(), serde_json::from_str::<Value>(mine).unwrap());
-        assert_eq!(codex_hooks_remove(&codex_hooks_set(None, hook).unwrap().unwrap(), hook).unwrap(), None, "a file that was only ours goes");
-        assert!(codex_hooks_set(Some("[1]"), hook).is_err() && codex_hooks_set(Some("{"), hook).is_err(), "not understood: not touched");
+    fn remove_only_our_commands_even_in_mixed_groups() {
+        let data = json!({"hooks":{"Stop":[{"hooks":[{"command":"xenolith hook stop"},{"command":"xenolith hook stop-extra"}]}]}});
+        let out = codex_hooks_remove(&data.to_string(), "xenolith hook").unwrap().unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["hooks"]["Stop"][0]["hooks"], json!([{"command":"xenolith hook stop-extra"}]));
     }
 
     #[test]
-    fn the_hooks_are_the_commands_older_plugins_run() {
-        // An app that kept an older copy of the plugin still runs that copy's commands against the
-        // program installed now. So these stay as they have been since 1.9: `xenolith hook` and
-        // `xenolith hook stop`, at one path. If they have to change, keep the old commands working.
-        let hooks = PLUGIN_FILES.iter().find(|(f, _)| *f == "hooks/hooks.json").unwrap().1.replace("\r\n", "\n");
-        assert_eq!(xenolith_core::text::sha256_hex(hooks.as_bytes()), "2d859241bf082b9d4ac6dcfe74a89aac26af91548f5250a348bd0a3c7a480710");
+    fn marketplace_hooks_have_one_owner_per_client() {
+        let doc = |path| serde_json::from_str::<Value>(PLUGIN_FILES.iter().find(|(f, _)| *f == path).unwrap().1).unwrap();
+        let mut claude = doc("hooks/hooks.json");
+        assert_eq!(claude["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "xenolith hook role");
+        claude["hooks"].as_object_mut().unwrap().remove("PreToolUse");
+        let codex = doc(".codex-plugin/plugin.json");
+        assert_eq!(codex["hooks"], claude);
+        assert_eq!(codex["version"], doc(".claude-plugin/plugin.json")["version"]);
+        assert_eq!(claude["hooks"]["SessionStart"][0]["hooks"][0]["command"], "xenolith hook");
+        assert_eq!(claude["hooks"]["Stop"][0]["hooks"][0]["command"], "xenolith hook stop");
     }
 
     #[test]
@@ -505,11 +470,11 @@ mod tests {
     fn plugin_renders_twice_with_no_placeholders() {
         let dir = std::env::temp_dir().join(format!("xenolith-plugin-{}", std::process::id()));
         let dest = dir.join("plugins").join("xenolith");
-        let map = vec![("__VERSION__", "9.9.9".to_string()), ("__HOOK_COMMAND__", "xenolith hook".to_string()), ("__POINTER__", "pointer".to_string()), ("__PROTOCOL__", "protocol".to_string())];
+        let hook = "xenolith hook";
         let server = json!({ "command": "C:/x/xenolith.exe", "args": ["serve"] });
-        let a = render_plugin(&dest, &map, &server).unwrap();
+        let a = render_plugin(&dest, hook, &server, false).unwrap();
         let h1 = tree_hash(&dest);
-        render_plugin(&dest, &map, &server).unwrap();
+        render_plugin(&dest, hook, &server, false).unwrap();
         assert_eq!(tree_hash(&dest), h1, "same tree twice");
         assert_eq!(walk(&dest), a);
         let mcp: Value = serde_json::from_str(&std::fs::read_to_string(dest.join(".mcp.json")).unwrap()).unwrap();

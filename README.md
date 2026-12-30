@@ -67,6 +67,7 @@ to see what changed.
 
 | I want to… | Start here |
 | --- | --- |
+| Connect Claude Code or Codex to an existing client | [Install the plugin](docs/install.md#native-plugins) |
 | Use one library from another app or hook | [Set up direct HTTPS](docs/clients.md#host-without-a-proxy) or [pair an app](docs/clients.md#pair-an-app) |
 | Open the library in a browser | [Pair a browser](docs/access.md#pair-a-browser) |
 | Give a worker access to one repository | [Set up project access](docs/projects.md) |

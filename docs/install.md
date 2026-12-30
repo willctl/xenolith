@@ -57,6 +57,50 @@ not configure. Close Claude Desktop before installing so it can update
 the app's configuration. Approve Codex hooks in the app or through `/hooks`.
 [Files and service accounts](operations.md) lists what the installer changes.
 
+## Native plugins
+
+Use **one installation method per app**. The installer in this checkout
+registers a local marketplace, `xenolith-local`, and pins the plugin commands
+to the installed executable. If Xenolith already works, keep that registration.
+Running the commands below as well would add a second copy.
+
+### Plugin only
+
+Use this option on a fresh profile with the `xenolith` executable on the
+app's PATH. Check `xenolith --version` first. The plugin starts `xenolith serve`
+and runs the session hooks. It provides no server or credentials. For a remote
+library, [pair with automatic projects](projects.md#give-workers-automatic-project-access)
+first. Ordinary remote grants use the [manual commands](clients.md#pair-an-app).
+
+For Claude Code, run
+
+```sh
+claude plugin marketplace add willctl/xenolith
+claude plugin install xenolith@xenolith
+```
+
+For Codex, run
+
+```sh
+codex plugin marketplace add https://github.com/willctl/xenolith.git
+codex plugin add xenolith@xenolith
+```
+
+Start a new session. In Codex, open `/hooks` and review `SessionStart` and
+`Stop`. Codex can request another review when plugin files change. Claude
+Code also runs `PreToolUse` to check the caller's role. Ordinary Claude
+Desktop chats use their own MCP registration.
+
+### Check for duplicates
+
+Run `xenolith doctor` to check user registrations, launcher paths and saved
+approval records. Codex shows current trust in `/hooks`. If you see duplicate
+commands, check the user and project settings for a second plugin, a direct
+MCP entry or manually added hooks. Remove only the redundant registration.
+The installer keeps a matching pair of Codex user hooks in place and omits
+those hooks from its plugin. It stops on an incomplete pair or conflicting
+commands before replacing the runtime.
+
 ## Update or repair
 
 | Task | Command |

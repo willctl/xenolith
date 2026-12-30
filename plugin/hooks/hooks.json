@@ -6,9 +6,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "__HOOK_COMMAND__",
+            "command": "xenolith hook",
             "timeout": 15,
-            "statusMessage": "Loading Xenolith"
+            "statusMessage": "Opening Xenolith"
           }
         ]
       }
@@ -19,7 +19,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "__HOOK_COMMAND__ role",
+            "command": "xenolith hook role",
             "timeout": 3
           }
         ]
@@ -30,7 +30,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "__HOOK_COMMAND__ stop",
+            "command": "xenolith hook stop",
             "timeout": 10
           }
         ]

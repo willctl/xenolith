@@ -3,7 +3,7 @@
 
 use super::InstallError;
 use super::places::fwd;
-use super::sys::{Ran, run, run_in};
+use super::sys::{Ran, run};
 use regex::Regex;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -327,12 +327,6 @@ pub fn shell_token(p: &Path) -> String {
         return fwd(p);
     }
     short_path(p).map(|s| s.replace('\\', "/")).unwrap_or_else(|| format!("\"{}\"", fwd(p)))
-}
-
-pub fn set_clipboard_from_file(file: &Path) -> Result<(), String> {
-    let ps = format!("Set-Clipboard -Value (Get-Content -Raw -Encoding UTF8 -LiteralPath '{}')", file.to_string_lossy().replace('\'', "''"));
-    let r = run_in(&system32("WindowsPowerShell\\v1.0\\powershell.exe"), &["-NoProfile", "-NonInteractive", "-Command", &ps], None, &[], Duration::from_secs(30));
-    if r.ok { Ok(()) } else { Err(r.stderr.trim().to_string()) }
 }
 
 #[cfg(test)]

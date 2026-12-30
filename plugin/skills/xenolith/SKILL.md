@@ -3,9 +3,11 @@ name: xenolith
 description: "Shared memory for AI agents across apps and machines. Use at the start of EVERY conversation (call context_start), before asking the user for context they may have given before (context_search), and whenever a decision, outcome, preference, fact or follow-up worth keeping comes up (context_log, context_upsert_page)."
 ---
 
-__POINTER__
-
-__PROTOCOL__
+At the start of a session call `context_start` once with the app and
+topic. Follow the returned protocol. Before asking someone to repeat a
+decision, use `context_search` and read the relevant pages. Save durable
+decisions and outcomes with `context_log`. Keep secrets and anything the
+user asks you to omit out of memory. Respect project and worker scopes.
 
 ## When asked to connect a browser
 
