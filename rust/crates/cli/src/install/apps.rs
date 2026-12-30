@@ -191,7 +191,14 @@ fn claude_code(p: &Places, version: &str) -> Option<String> {
     let dir = p.claude_settings.parent()?;
     let installed = json(&dir.join("plugins/installed_plugins.json"));
     let public = !installed["plugins"][PUBLIC_ID].is_null();
-    let id = if public { PUBLIC_ID } else { CLAUDE_PLUGIN_ID };
+    const PROJECTS_ID: &str = "xenolith@xenolith-projects";
+    let id = if public {
+        PUBLIC_ID
+    } else if !installed["plugins"][PROJECTS_ID].is_null() {
+        PROJECTS_ID
+    } else {
+        CLAUDE_PLUGIN_ID
+    };
     if let Err(e) = claude_conflict(p, id) {
         return Some(e.0);
     }
@@ -200,6 +207,11 @@ fn claude_code(p: &Places, version: &str) -> Option<String> {
     }
     let Some(at) = installed["plugins"][id][0]["installPath"].as_str() else { return Some(format!("it has no {id} plugin")) };
     let at = Path::new(at);
+    if id == PROJECTS_ID {
+        let expected: Value = serde_json::from_str(include_str!("../../../../../integrations/claude-projects/plugin/hooks/hooks.json")).expect("project hooks");
+        let server: Value = serde_json::from_str(include_str!("../../../../../integrations/claude-projects/plugin/.mcp.json")).expect("project server");
+        return (json(&at.join("hooks/hooks.json")) != expected || json(&at.join(".mcp.json")) != server).then(|| "Check the Claude Code project plugin hooks and MCP launcher.".into());
+    }
     if json(&at.join(".claude-plugin/plugin.json"))["version"] != version {
         return Some(format!("its plugin version does not match {version}"));
     }

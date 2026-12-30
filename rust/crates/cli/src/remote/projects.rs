@@ -1,5 +1,6 @@
 //! The MCP client picks a workspace and a role. Only the broker carries
 //! credentials. The service independently restricts every delegated call.
+pub(super) mod claude;
 use super::Remote;
 use serde_json::{Value, json};
 use std::{
@@ -113,7 +114,7 @@ pub fn register() -> Option<()> {
     Some(())
 }
 
-struct Role {
+pub(super) struct Role {
     worker: bool,
     key: String,
     tree: String,
@@ -207,17 +208,17 @@ impl Router {
         self.leases.push(Lease { key, id: v["id"].as_str()?.into(), until: v["expiresAt"].as_i64()?, client });
         Some(&mut self.leases.last_mut()?.client)
     }
-    fn handle(&mut self, d: &Value) -> Option<Value> {
+    fn handle(&mut self, d: &Value, caller: Option<Role>) -> Option<Value> {
         let p = &d["params"];
         let result = match d["method"].as_str()? {
             "initialize" if self.client.is_empty() => {
                 self.client = p["clientInfo"]["name"].as_str()?.to_owned();
-                json!({"protocolVersion":p["protocolVersion"],"capabilities":{"tools":{}},"serverInfo":{"name":"xenolith","version":xenolith_core::VERSION},"instructions":"Workers may omit space to search and read only this Git project on demand. Return findings to the parent. Include permission to read the project in delegated tasks. Skip startup and saves in workers. Parents should save durable repository decisions once with space project:current and search that space for project context. Keep private notes in machine memory."})
+                json!({"protocolVersion":p["protocolVersion"],"capabilities":{"tools":{}},"serverInfo":{"name":"xenolith","version":xenolith_core::VERSION},"instructions":"Parents call context_start once at startup with app and topic. Workers may omit space to search and read only this Git project on demand. Return findings to the parent. Include permission to read the project in delegated tasks. Skip startup and saves in workers. Parents should save durable repository decisions once with space project:current and search that space for project context. Keep private notes in machine memory."})
             }
             "tools/list" => json!({"tools":tools()}),
             "ping" => json!({}),
             "tools/call" => {
-                let r = role(&self.client, p)?;
+                let r = caller.or_else(|| role(&self.client, p))?;
                 let name = p["name"].as_str()?;
                 if !matches!(name, "context_search" | "context_read" | "context_start") && (r.worker || !matches!(name, "context_log" | "context_upsert_page")) {
                     return None;
@@ -252,15 +253,12 @@ impl Router {
         };
         Some(json!({"jsonrpc":"2.0","id":d["id"],"result":result}))
     }
-    pub(super) fn answer(&mut self, d: &Value) -> Value {
-        self.handle(d).unwrap_or_else(|| {
-            if d["method"] == "tools/call" {
-                json!({"jsonrpc":"2.0","id":d["id"],"result":{"isError":true,"content":[{"type":"text","text":"Refused: no verified access to this operation in this workspace."}]}})
-            } else {
-                json!({"jsonrpc":"2.0","id":d["id"],"error":{"code":-32601,"message":"Unsupported request"}})
-            }
-        })
+    pub(super) fn answer(&mut self, d: &Value, caller: Option<Role>) -> Value {
+        self.handle(d, caller).unwrap_or_else(|| if d["method"] == "tools/call" { refused(d) } else { json!({"jsonrpc":"2.0","id":d["id"],"error":{"code":-32601,"message":"Unsupported request"}}) })
     }
+}
+fn refused(d: &Value) -> Value {
+    json!({"jsonrpc":"2.0","id":d["id"],"result":{"isError":true,"content":[{"type":"text","text":"Refused: no verified access to this operation in this workspace."}]}})
 }
 impl Drop for Router {
     fn drop(&mut self) {

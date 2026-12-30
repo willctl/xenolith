@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "xenolith": {
+      "command": "xenolith",
+      "args": [
+        "remote",
+        "serve",
+        "--claude-hooks"
+      ]
+    }
+  }
+}

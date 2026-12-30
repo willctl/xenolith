@@ -225,17 +225,24 @@ fn save(remote: Remote) -> Option<()> {
 pub fn automatic() -> bool {
     Remote::load().is_some_and(|r| r.projects)
 }
-fn serve() -> Option<()> {
+fn serve(claude_hooks: bool) -> Option<()> {
     let Some(mut remote) = Remote::load() else {
         eprintln!("xenolith: missing or invalid remote profile");
         return None;
     };
+    if claude_hooks {
+        if !remote.projects {
+            eprintln!("xenolith: Claude MCP hooks require an automatic project profile");
+            return None;
+        }
+        return projects::claude::serve(remote);
+    }
     if remote.projects {
         let mut router = projects::Router::new(remote);
         for line in std::io::stdin().lock().lines() {
             let d: Value = serde_json::from_str(&line.ok()?).ok()?;
             if d.get("id").is_some() {
-                writeln!(std::io::stdout().lock(), "{}", router.answer(&d)).ok()?;
+                writeln!(std::io::stdout().lock(), "{}", router.answer(&d, None)).ok()?;
             }
         }
         return Some(());
@@ -293,7 +300,8 @@ pub fn run(args: &[String]) -> ! {
     let result = match args.as_slice() {
         ["connect", url] => connect(url),
         ["configure", url] => configure(url),
-        ["serve"] => std::process::exit(i32::from(serve().is_none())),
+        ["serve"] => std::process::exit(i32::from(serve(false).is_none())),
+        ["serve", "--claude-hooks"] => std::process::exit(i32::from(serve(true).is_none())),
         ["hook", "role"] => {
             let _ = projects::register();
             std::process::exit(0)

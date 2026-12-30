@@ -1,0 +1,13 @@
+{
+  "name": "xenolith-projects",
+  "owner": {
+    "name": "willctl"
+  },
+  "plugins": [
+    {
+      "name": "xenolith",
+      "source": "./plugin",
+      "description": "Project access through the Claude Code MCP connection."
+    }
+  ]
+}

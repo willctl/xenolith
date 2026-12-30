@@ -12,6 +12,9 @@ project spaces. A normal app or worker code cannot do that. Use
 Use the same profile for the plugin and its hooks. Plain `xenolith serve`
 and `xenolith hook` recognize this pairing. Restart the app after pairing.
 
+For a remote Claude Code client, [reuse its MCP connection](#use-the-claude-code-mcp-connection)
+to avoid starting a process on every tool call.
+
 For a manual MCP registration, use `xenolith remote serve` from the working
 directory of the repository. Claude Code also needs the plugin's PreToolUse
 hook, or a command hook matching its Xenolith tools that runs
@@ -49,6 +52,37 @@ Open a conversation in **Sessions** to see its total calls, subagent calls,
 repeated searches within each space and response characters. Setup covers project selection and grant
 acquisition at the client. Server time covers tool work. Neither measures
 model processing. Workers never submit their transcript for this report.
+
+## Use the Claude Code MCP connection
+
+This option requires a client built from source with `remote serve --claude-hooks`,
+an automatic project pairing and Claude Code with [MCP tool hooks](https://code.claude.com/docs/en/hooks#mcp-tool-hook-fields).
+Use it on a fresh Claude Code profile. Keep just one Xenolith plugin and one MCP
+registration. The standard plugin supports clients that need command hooks.
+
+Make `xenolith` available on the app's PATH. From the Xenolith checkout, run
+
+```sh
+claude plugin marketplace add ./integrations/claude-projects
+claude plugin install xenolith@xenolith-projects
+```
+
+Start a new session. Claude launches the client once per MCP connection.
+Startup guidance comes from MCP initialization. The optional command-based
+Stop reminder is absent in this profile. Session activity still comes from
+the service's records of tool calls.
+
+Before each Xenolith call, Claude sends only the tool name, event and
+caller identifiers to the local client. The check has a two-second limit.
+One matching call on that connection can use the result for 30 seconds.
+The client discards pending checks on disconnect. Reopening Claude starts
+a new client with the saved pairing. No background service is required on
+the client machine.
+
+The check relies on Claude supplying its own tool IDs and worker metadata.
+It is for trusted sessions under the same account. If the hook is missing,
+disabled or incompatible, the client refuses the call. Check `/hooks` for
+one Xenolith `PreToolUse` entry and `/mcp` for the plugin server.
 
 ## Recover project history without copying personal notes
 

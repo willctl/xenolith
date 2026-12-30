@@ -137,6 +137,45 @@ describe('tokens over HTTP', { timeout: 60_000 }, () => {
   });
   after(() => server?.proc.kill());
 
+  test('Claude project plugin binds a native hook to one connection without writing role files', () => {
+    const { env, home } = makeEnv();
+    const dir = path.join(repo, 'integrations/claude-projects/plugin');
+    const read = (file) => JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+    const { args } = read('.mcp.json').mcpServers.xenolith;
+    const { hooks } = read('hooks/hooks.json');
+    assert.deepEqual(Object.keys(hooks), ['PreToolUse']);
+    const [{ matcher, hooks: [hook] }] = hooks.PreToolUse;
+    assert.equal(hook.type, 'mcp_tool');
+    assert.equal(hook.onFailure, 'block');
+    const tool = `mcp__${hook.server.replaceAll(':', '_')}__context_log`;
+    assert.match(tool, new RegExp(matcher));
+    const event = { hook_event_name: 'PreToolUse', session_id: 'session', agent_id: 'worker', agent_type: 'test', tool_use_id: 'call', tool_name: tool };
+    const input = Object.fromEntries(Object.entries(hook.input).map(([k, v]) => [k, event[v.slice(2, -1)]]));
+    assert.deepEqual(input, event);
+    const rpc = (id, method, params) => JSON.stringify({ jsonrpc: '2.0', id, method, params });
+    const messages = [
+      rpc(1, 'initialize', { clientInfo: { name: 'claude-code' }, protocolVersion: '2025-06-18' }),
+      rpc(2, 'tools/list', {}),
+      rpc(3, 'tools/call', { name: hook.tool, arguments: input }),
+      rpc(4, 'tools/call', { name: 'context_log', arguments: {}, _meta: { 'claudecode/toolUseId': 'call' } }),
+    ];
+    const run = () => spawnSync(rustBin(), args, { env, input: messages.join('\n') + '\n', encoding: 'utf8', timeout: 5000 });
+    const profile = path.join(home, 'remote.json');
+    const remote = { url: 'https://memory.example/mcp', token: 'xenolith_grant_fixture' };
+    fs.writeFileSync(profile, JSON.stringify(remote));
+    assert.equal(run().status, 1, 'ordinary profiles cannot enable automatic access');
+    fs.writeFileSync(profile, JSON.stringify({ ...remote, projects: true }));
+    const result = run();
+    assert.equal(result.status, 0, result.stderr);
+    const rows = result.stdout.trim().split('\n').map((line) => JSON.parse(line)).sort((a, b) => a.id - b.id);
+    assert.equal(rows.length, 4);
+    assert.match(rows[0].result.instructions, /context_start/);
+    assert.ok(rows[1].result.tools.every((t) => t.name !== hook.tool));
+    assert.equal(rows[2].result.content[0].text, '{}');
+    assert.equal(rows[3].result.isError, true, 'workers cannot write');
+    assert.ok(!fs.existsSync(path.join(home, 'tool-roles')));
+  });
+
   test('remote configure keeps the grant private and refuses other destinations', () => {
     const { env, home } = makeEnv();
     const configure = (url, input = reader) => spawnSync(rustBin(), ['remote', 'configure', url], { env, input, encoding: 'utf8' });

@@ -1,0 +1,8 @@
+{
+  "name": "xenolith",
+  "version": "1.0.0",
+  "author": {
+    "name": "willctl"
+  },
+  "description": "Use a paired Xenolith library from Claude Code with project-scoped workers."
+}
