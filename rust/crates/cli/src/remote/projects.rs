@@ -80,8 +80,15 @@ fn repository() -> Option<String> {
 fn marker(id: &str) -> PathBuf {
     AppPaths::current().config_dir.join("tool-roles").join(hash_text(id, 64))
 }
+// A hook receives one event. The caller may keep its end of the pipe open
+// while waiting for us to return, so do not wait for EOF after the object.
+fn hook_event(input: impl Read) -> Option<Value> {
+    let reader = std::io::BufReader::new(input.take(1_048_576));
+    serde_json::Deserializer::from_reader(reader).into_iter::<Value>().next()?.ok()
+}
+
 pub fn register() -> Option<()> {
-    let v: Value = serde_json::from_reader(std::io::stdin().take(1_048_576)).ok()?;
+    let v = hook_event(std::io::stdin().lock())?;
     if v["hook_event_name"] != "PreToolUse" {
         return None;
     }
@@ -266,6 +273,21 @@ impl Drop for Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn role_hook_finishes_while_the_writer_is_open() {
+        let data = br#"{"hook_event_name":"PreToolUse","tool_input":{"note":"}"}}"#;
+        struct OpenPipe;
+        impl Read for OpenPipe {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                panic!("waited for EOF")
+            }
+        }
+        let mut pipe = data.as_slice().chain(OpenPipe);
+        assert_eq!(hook_event(&mut pipe).unwrap()["hook_event_name"], "PreToolUse");
+        assert!(hook_event(&data[..data.len() - 1]).is_none());
+        assert!(hook_event(std::io::repeat(b' ').take(1_048_576).chain(data.as_slice())).is_none());
+    }
+
     #[test]
     fn origins_ignore_credentials_but_not_namespaces() {
         assert_eq!(origin("https://user:password@GitHub.com/Org/Repo.git"), origin("git@github.com:org/repo"));
