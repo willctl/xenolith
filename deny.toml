@@ -21,11 +21,7 @@ ignore = [
   # named. a2a-lf and iroh's netwatch depend on it, and Xenolith uses it
   # directly; moving off it is its own change, not a lint fix.
   { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained; it comes in through a2a-lf and iroh's netwatch" },
-  # Xenolith's tray on Linux: gtk 0.18, which tray-icon, muda and wry build
-  # on. glib's VariantStrIter is unsound; the tray never iterates a variant's
-  # strings. proc-macro-error is unmaintained, a build-time macro under
-  # glib-macros.
-  { id = "RUSTSEC-2024-0429", reason = "Xenolith's tray: glib 0.18 under gtk, and the tray never uses VariantStrIter" },
+  # The Linux tray uses glib-macros through GTK 3.
   { id = "RUSTSEC-2024-0370", reason = "Xenolith's tray: a build-time macro under glib-macros 0.18" },
 ]
 
@@ -104,5 +100,5 @@ allow-wildcard-paths = true
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-# Only the shared crates may come from Git.
-allow-git = ["https://github.com/willctl/xenolib"]
+# The lock check verifies the exact GTK 3 backport and XenoLib revision.
+allow-git = ["https://github.com/willctl/xenolib", "https://github.com/gtk-rs/gtk-rs-core"]

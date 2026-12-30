@@ -23,7 +23,7 @@
     "eval": "node scripts/build.mjs && node scripts/eval.mjs",
     "bench": "node scripts/build.mjs && node scripts/bench.mjs"
   },
-  "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.31.0"
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3"
   }
 }

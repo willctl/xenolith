@@ -6,6 +6,19 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 const xenolith = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../rust");
 const meta = JSON.parse(cargo(["metadata", "--locked", "--format-version", "1"], xenolith));
+// GTK 3 needs the backport of RUSTSEC-2024-0429. The patched and
+// registry crates have the same version, so check the resolved source.
+const gtkRevision = "ea720152f28e293ef4362ee844ee5cc499f32d2a";
+const gtkSource = `git+https://github.com/gtk-rs/gtk-rs-core.git?rev=${gtkRevision}#${gtkRevision}`;
+const bindings = new Set(["glib", "glib-macros", "glib-sys", "gio-sys", "gobject-sys"]);
+const resolved = meta.packages.filter(p => bindings.has(p.name) ||
+  p.source?.startsWith("git+https://github.com/gtk-rs/gtk-rs-core"));
+if (resolved.length !== bindings.size ||
+    resolved.some(p => p.source !== gtkSource || !bindings.has(p.name)) ||
+    new Set(resolved.map(p => p.name)).size !== bindings.size) {
+  throw new Error("Use the pinned GTK 3 backport for glib and its bindings");
+}
+
 const libs = meta.packages.filter(p => p.name.startsWith("xenolib-"));
 const source = libs[0]?.source;
 if (!/^git\+https:\/\/github\.com\/willctl\/xenolib\.git\?rev=([0-9a-f]{40})#\1$/.test(source) ||

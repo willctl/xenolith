@@ -49,6 +49,18 @@ file changes. The network crate handles `xenolith/sync/2` and `xenolith/join/1`.
 - CI runs the Rust checks and behavior suites on Linux, Windows and macOS.
   The dependency job checks both Rust workspaces against `deny.toml`.
 
+## Dependency checks
+
+Run `npm audit --package-lock-only --include=dev` to check the JavaScript
+dependencies used in tests and evaluations. The installed Rust programs
+do not need the Node SDK.
+
+The Linux tray uses GTK 3, which requires glib 0.18. The Rust workspace
+pins a [backport](https://github.com/gtk-rs/gtk-rs-core/pull/2009) of the
+[iterator fix](https://github.com/gtk-rs/gtk-rs-core/pull/1343). It has
+the same version number as the affected release. Run `node scripts/xenolith-lock.mjs`
+to check the resolved Git revision of glib and its bindings.
+
 ## Shared Rust dependencies
 
 [XenoLib](https://github.com/willctl/xenolib) owns the shared crates and their

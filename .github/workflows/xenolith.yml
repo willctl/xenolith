@@ -32,6 +32,8 @@ jobs:
         working-directory: rust
       - if: steps.tools.outputs.cache-hit != 'true'
         run: cargo install --locked cargo-deny@0.22.3
+      - name: Audit test and evaluation dependencies
+        run: npm audit --package-lock-only --include=dev
       - name: The two lockfiles agree
         run: node scripts/xenolith-lock.mjs
       - name: cargo deny
