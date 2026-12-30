@@ -1,16 +1,21 @@
 # The curator
 
-`xenolith-service curator` runs as you, never as the service. It runs Claude Code or
-the Codex CLI with your own sign-in, which the service account must not
-have. On Windows the tray hosts the curator and restarts it when
-`xenolith-service` is replaced. On macOS and Linux, a launchd agent or a systemd user
-unit runs it.
+When an app saves a note, the curator checks for related pages and proposes
+edits. Open [Inbox](window.md#inbox-and-settings) to review a held change.
+If the note is still waiting, check the model sign-in in Settings, then
+[check the filing queue](#filing-and-recovery).
+
+[Choose what needs approval](#approval-and-safeguards) · [Schedule cleanup](#scheduled-cleanup) · [Undo a change](#revert-or-forget)
+
+`xenolith-service curator` runs under your account to use your Claude Code
+or Codex sign-in. The Windows tray hosts it and restarts it when the service
+binary changes. On macOS and Linux it runs through launchd or a systemd user unit.
 
 ## Agents
 
-A `claude-…` model runs on Claude Code and any other on Codex. The curator looks
-for both programs on its `PATH` and in the folders they are usually installed
-in, and asks each whether it is signed in. It never reads a credential file.
+Model names starting with `claude-` use Claude Code. Other names use Codex.
+The curator checks `PATH` and the default install folders. It asks each
+program whether it is signed in without reading credential files.
 
 - **The default** is Sonnet 5.6. When Claude Code can't run here and Codex can,
   it is `gpt-6.1-sol` instead, and it moves back when Claude Code can again. A

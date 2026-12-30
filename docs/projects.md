@@ -1,13 +1,17 @@
 # Project memory for workers
 
-Use automatic projects for trusted Claude Code and Codex sessions. For a separate worker account, [issue a project code](#give-a-subagent-project-access).
+A parent session can save decisions for a Git project. Its workers can
+search and read that project's notes and return findings to the parent.
+They cannot add notes or read personal memory through that grant.
 
 ## Give workers automatic project access
 
-For a trusted Claude Code or Codex client, choose **Settings → Connect an app →
-Pair with automatic projects** once per client profile. This grants the parent
-read and note access to machine memory and permission to manage all automatic
-project spaces. A normal app or worker code cannot do that. Use
+For a trusted Claude Code or Codex profile, open Settings and select
+`Connect an app`. Choose `Pair with automatic projects` once for that profile.
+For a separate worker account, [issue a project code](#give-a-subagent-project-access).
+
+Automatic pairing lets the parent read and save personal notes and manage
+all automatic project spaces. A normal app or worker code cannot do that. Use
 `xenolith remote connect https://memory.example/mcp` in a fresh profile.
 Use the same profile for the plugin and its hooks. Plain `xenolith serve`
 and `xenolith hook` recognize this pairing. Restart the app after pairing.
@@ -143,7 +147,7 @@ Add `--apply` to save the results. Unchanged input requires no model calls.
 
 ## Give a subagent project access
 
-From **Settings → Connect a subagent**, choose an existing project and
+In Settings, open `Connect a subagent`. Choose an existing project and
 create a worker code. Redeem it with the same `xenolith remote connect`
 command in a separate profile. The grant lasts up to 24 hours. Give the
 worker only `xenolith remote serve` with that profile. The worker can start,

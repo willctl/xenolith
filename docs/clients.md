@@ -1,10 +1,14 @@
-# Connect a remote client
+# Connect to a Xenolith server
 
-Use `xenolith pair` on the server and `xenolith remote connect` on the client.
-If your build lacks those commands, use [manual setup](#manual-setup-and-server-configuration).
+| Client | How to connect | Access |
+| --- | --- | --- |
+| Browser | Run `xenolith pair` on the server and [enter the code in your browser](access.md#pair-a-browser). | Full owner access |
+| App | Create an app code in Settings and [run `xenolith remote connect`](#pair-an-app) on the client. | Read or read and save notes |
+| Claude Code or Codex with subagents | [Pair a trusted profile](projects.md). | Personal access for the parent and project reads for workers |
 
-For Git projects with subagents, use [automatic project access](projects.md).
-To open the UI, follow [browser pairing](access.md#pair-a-browser).
+Keep each code in its intended client. If the server has no HTTPS address
+yet, [configure HTTPS](#host-without-a-proxy) first. For a build without
+pairing commands, use [manual setup](#manual-setup-and-server-configuration).
 
 ## Recovering a remote connection
 
@@ -47,11 +51,8 @@ Only the selected address serves HTTPS. The installer leaves DNS, certificate
 issuance and firewall rules to you. Allow the port only from the networks
 you intend to use. The local HTTP service stays on loopback.
 
-- **Browser**. Open `https://memory.example:8443/ui/`. Run `xenolith pair`
-  on the host, check the address it prints and enter the code on that page.
-  A paired browser has full owner access.
-- **App**. Use the command in **Settings → Connect an app**. Follow the
-  steps below to grant only the permissions the app needs.
+Open `https://memory.example:8443/ui/` to [pair a browser](access.md#pair-a-browser).
+To grant narrower access, [pair an app](#pair-an-app).
 
 If the certificate or socket fails, local access stays available and the
 installer reports the failure. Check the service log. Restart the service
@@ -67,10 +68,10 @@ On a new computer, extract the archive for your OS. Run the included
 `.\xenolith.exe` in PowerShell). Use a stable folder. Skip the local
 installer when this computer should only connect to another server.
 
-1. In an authenticated window on the server, open **Settings → Connect an app**.
-2. Run `xenolith remote connect https://memory.example/mcp` on the new
+1. In an authenticated window on the server, open Settings and select `Connect an app`.
+2. Run `xenolith remote connect https://memory.example:8443/mcp` on the new
    computer. You can also paste the HTTPS browser address ending in `/ui/`
-   or use the server origin. Check the hostname before entering the code.
+   or use the server origin. Replace the sample host and port with your own. Check the hostname before entering the code.
 3. Choose **Read only** or **Read and save notes**. Both options cover the
    server's own memory. Use the manual workflow for a project or other space.
 4. Paste the one-time app code at the prompt. Save the printed token ID for

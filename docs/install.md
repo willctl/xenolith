@@ -1,24 +1,24 @@
 # Install and maintain Xenolith
 
-[Quick install](../README.md#install) downloads the latest published release.
-Choose an archive to inspect the files first or change the installer options.
-For a computer that only needs access to an existing server, follow
-[Connect a client](clients.md) instead.
+Use the [quick installer](../README.md#install) for a local library.
+To inspect the files or change tool approvals, [install from an archive](#install-from-an-archive).
+A computer that only needs access to a server can [pair as a client](clients.md#pair-an-app).
 
 ## Where to find a build
 
-The [quick installer](../README.md#install) selects a published build.
-For a manual install, choose the [Xenolith release](https://github.com/willctl/xenolith/releases)
-that includes your platform. The current binary downloads are
-[Linux and Windows](https://github.com/willctl/xenonet/releases/tag/xenolith-v2.6.0)
-and [macOS](https://github.com/willctl/xenonet/releases/tag/xenolith-v2.5.0).
-For features available only in source, follow the [build instructions](development.md).
+| Platform | Published build | Archive label |
+| --- | --- | --- |
+| Windows x64 | [2.6.0](https://github.com/willctl/xenonet/releases/tag/xenolith-v2.6.0) | `win32-x64` |
+| Linux x64 | [2.6.0](https://github.com/willctl/xenonet/releases/tag/xenolith-v2.6.0) | `linux-x64` |
+| Apple silicon or Intel Mac | [2.5.0](https://github.com/willctl/xenonet/releases/tag/xenolith-v2.5.0) | `darwin-arm64` or `darwin-x64` |
+
+These guides describe the source on `main`. For session details, remembered
+browser sign-ins and the optional Claude Code MCP hook, use a
+[build from source](development.md#build-and-check).
 
 ## Install from an archive
 
-1. Open the release for your version from the links above.
-   Choose `darwin-arm64` for Apple silicon, `darwin-x64` for Intel Macs,
-   `linux-x64` for Linux or `win32-x64` for Windows.
+1. Download the archive for your platform from the table above.
 2. Check the archive against `SHA256SUMS`. The notes on the release page
    include platform requirements and verification commands.
 3. Extract it. In the extracted directory, run `./xenolith install` on

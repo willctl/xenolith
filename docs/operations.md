@@ -1,5 +1,13 @@
 # Service and files
 
+Run `xenolith doctor` to check the installation. For a missing note, check
+the [filing queue](curator.md#filing-and-recovery) and the [request log](#request-log).
+To locate the library, configuration and state, see [what goes where](#what-goes-where).
+
+For a connection issue, first check whether you need
+[a browser session](access.md#pair-a-browser) or
+[an app grant](clients.md#recovering-a-remote-connection).
+
 ## The service
 
 The installer registers a per-machine service that serves Streamable HTTP on

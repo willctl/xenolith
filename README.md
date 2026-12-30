@@ -1,90 +1,87 @@
-[![Xenolith. Save a decision in Claude Code and find it in Codex.](docs/showcase/xenolith.svg)](docs/showcase/xenolith-demo.mp4)
+# ![Xenolith](docs/showcase/header.svg)
 
-# Xenolith
+Xenolith keeps project notes in Markdown. Save a decision in Claude Code,
+then ask Codex why you made it. Both apps can search the same library
+through the Model Context Protocol (MCP).
 
-Xenolith is a shared Markdown library for Claude Code, Codex and other
-[MCP clients](docs/tools.md). Save a project decision in one app, then ask
-another why you made it. Search the notes, review what each session read
-and saved, or edit the files in your own editor.
+[Install](#install) · [Pair a client](#connect-another-device) · [Demo](docs/showcase/xenolith-demo.mp4) · [Guide](docs/README.md)
 
-[Watch a 32-second handoff](docs/showcase/xenolith-demo.mp4) · [Install](#install) · [Connect another device](#connect-another-device) · [Security](SECURITY.md)
+## Try a handoff
 
-<a id="install-upgrade-uninstall"></a>
+Once both apps use the same library, try saving a decision in Claude Code.
+
+> Save this in Xenolith. We publish the Weekend studio photo journal weekly because daily posts left too little time to check trail conditions.
+
+Start a new Codex session and ask a question.
+
+> Search Xenolith. Why does Weekend studio publish weekly?
+
+You can search a note while it's still in the [Inbox](docs/window.md#inbox-and-settings).
+After the curator files it, open [History](docs/window.md#history-and-sessions)
+to see which page changed.
+
+<details>
+<summary>See the example in Xenolith</summary>
+
+<img src="docs/showcase/demo-page.png" alt="Weekend studio page with the publishing schedule under Decisions" width="340">
+
+[Read the sample Markdown](docs/showcase/weekend-studio.md) · [How the demo was made](docs/showcase/README.md)
+
+</details>
 
 ## Install
 
-Install Xenolith where you want to keep the files.
-If you already run Xenolith elsewhere, [connect to it](#connect-another-device).
+Run the installer on the computer that will store your files.
+Already have a server? [Pair a client](docs/clients.md#pair-an-app) instead.
 
-**macOS or Linux**
+The installer checks the archive checksum and enables automatic approval
+for Xenolith tools by default. To review tool requests yourself,
+[install from an archive](docs/install.md#install-from-an-archive) with `--no-approve`.
+
+<details>
+<summary>macOS and Linux</summary>
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/willctl/xenolith/main/install.sh | sh
 ```
 
-**Windows** · Run PowerShell outside your chat app.
+</details>
+
+<details>
+<summary>Windows PowerShell</summary>
+
+Open PowerShell outside your chat app.
 
 ```powershell
 irm https://raw.githubusercontent.com/willctl/xenolith/main/install.ps1 | iex
 ```
 
-The installers verify the archive checksum before installation. They configure supported apps to approve Xenolith tools by default.
-For manual approval, [install from an archive](docs/install.md#install-from-an-archive) with `--no-approve`.
+</details>
 
-1. Restart your apps. Approve the hooks if prompted. Run `xenolith doctor` to check the connections.
-2. Open Xenolith from the tray or menu bar. Check **Settings** for a signed-in Claude Code or Codex CLI. The curator and **Ask** use that account.
+Restart your apps, review any hook prompts and run `xenolith doctor`.
+Open Xenolith from the tray or menu bar. In Settings, check that Claude Code
+or Codex is signed in. The curator and Ask use that account.
+
+[Available builds](docs/install.md#where-to-find-a-build) · [Update or remove](docs/install.md#update-or-repair)
 
 <details>
 <summary>What leaves this computer?</summary>
 
-Keyword search runs locally. The curator sends selected notes and pages
-to the configured model for filing. For automatic projects, it can also send
-[filtered evidence for worker summaries](docs/projects.md#how-workers-learn-from-older-pages). Ask sends the question and the context it reads.
+Keyword search runs on the computer holding the library. The curator sends selected notes and pages
+to the configured model. Ask sends the question and the context it reads.
+The curator can use [selected project material](docs/projects.md#how-workers-learn-from-older-pages) to write summaries for subagents.
 Optional embeddings send text to a separate provider.
-Review [data handling](SECURITY.md) before saving sensitive information.
+[Review data handling](SECURITY.md) before saving sensitive information.
 
 </details>
-
-## Try a handoff
-
-In Claude Code, ask Xenolith to save a decision.
-
-> Save this for the trail guide. We publish on Fridays so the field team can check bridge closures on Thursday.
-
-In Codex, start a new conversation connected to the same library.
-
-> Search Xenolith. Why do we publish the trail guide on Fridays?
-
-The second agent can find the note as soon as you save it. The curator files
-it into the library later. Open **Inbox** to review that work or **History**
-to see what changed.
-
-<a id="spaces-and-access"></a>
-<a id="use-a-remote-xenolith-from-a-hook-or-desktop-app"></a>
-<a id="sync-between-machines"></a>
 
 ## Connect another device
 
-| I want to… | Start here |
+| What you need | Setup |
 | --- | --- |
-| Connect Claude Code or Codex to an existing client | [Install the plugin](docs/install.md#native-plugins) |
-| Use one library from another app or hook | [Set up direct HTTPS](docs/clients.md#host-without-a-proxy) or [pair an app](docs/clients.md#pair-an-app) |
-| Open the library in a browser | [Pair a browser](docs/access.md#pair-a-browser) |
-| Give a worker access to one repository | [Set up project access](docs/projects.md) |
-| Keep a local copy on both computers | [Sync selected spaces](docs/sync.md) |
+| Read and edit in a browser | [Pair a browser](docs/access.md#pair-a-browser) |
+| Use one server from several apps | [Configure HTTPS](docs/clients.md#host-without-a-proxy) and [pair an app](docs/clients.md#pair-an-app) |
+| Let subagents read one project's notes | [Automatic project access](docs/projects.md) |
+| Work with a copy on each computer | [Sync selected spaces](docs/sync.md) |
 
-Check [available builds](docs/install.md#where-to-find-a-build) before choosing a setup.
-The source build includes session details and remembered browser sign-ins across restarts.
-
-<details>
-<summary>How do I review, update or remove Xenolith?</summary>
-
-- [Manage the installation](docs/install.md).
-- [Find a note](docs/window.md), [review filing decisions](docs/curator.md) or [locate the files on disk](docs/operations.md#what-goes-where).
-- [Inspect permissions and revoke access](docs/access.md) or [troubleshoot the service](docs/operations.md).
-
-</details>
-
-[Build and test](docs/development.md) · [MCP tools](docs/tools.md) · [Folder format](FORMAT.md)
-
-Reading this in a release archive? [Open the guides on GitHub](https://github.com/willctl/xenolith).
+[Build from source](docs/development.md) · [MCP tools](docs/tools.md) · [File format](FORMAT.md) · [Security](SECURITY.md) · [MIT license](LICENSE)

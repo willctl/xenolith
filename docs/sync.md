@@ -1,12 +1,15 @@
 # Sync between machines
 
-Each space has one curator: the Xenolith that files its notes into pages. A
-space you start is curated where you start it. Another Xenolith that the
-space's chain shares it with keeps a copy, where its sessions read pages and
-leave notes as usual. Its notes and its edits of the copy go to the curator;
-the curator's pages, removals and the last 7 days of its log come back to every
-member as soon as they change. Sync is `xenolith/sync/2` over QUIC (iroh), in
-the service. Resolve any folder upgrade reported by `xenolith doctor` before syncing.
+For a single library, [connect an app to your server](clients.md).
+Use sync when each machine should keep a copy of selected spaces.
+
+The machine where you create a space runs its curator. Other members send
+new notes and proposed edits to that machine. The curator sends back page
+changes, removals and the last seven days of the log.
+
+Before joining, run `xenolith doctor` and resolve any folder upgrade it
+reports. The service uses `xenolith/sync/2` over QUIC.
+[Read the sync protocol](sync-design.md) for connection and storage details.
 
 ## Join with an invite
 

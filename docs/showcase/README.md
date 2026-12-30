@@ -1,16 +1,22 @@
 # Xenolith demo
 
-Claude Code saves a publishing decision and its rationale in a project space.
-Codex uses the same space on another machine to answer a question about it.
-You can [sync a space](../sync.md) or [connect a remote client](../clients.md).
+[Watch the 32-second demo](xenolith-demo.mp4) or
+[read the Weekend studio page](weekend-studio.md).
 
-- [xenolith-demo.mp4](xenolith-demo.mp4): the video, 32 seconds, 1080 × 1350 at 24 fps, H.264 with stereo AAC audio. It works muted: the story is written on screen.
-- [poster.png](poster.png): the portrait cover, 1080 × 1350, the video's frame at 3 seconds.
-- [xenolith.svg](xenolith.svg): the card, 1200 × 630, drawn by hand.
-- [demo-page.png](demo-page.png): the window capture used in the video, 449 × 884, dark theme.
-- [weekend-studio.md](weekend-studio.md): the fictional page in that capture.
+Claude Code saves a publishing decision. Codex finds the reason on another
+machine. To try it, [connect both apps to one server](../clients.md) or
+[sync a project space](../sync.md). The captions work with the sound off.
 
-The page shown in the video is a real capture of the Xenolith window from an isolated instance that holds only the [fictional notes](weekend-studio.md). The connection diagram, note cards and Codex exchange illustrate the workflow. The timing is for the video. The soundtrack is original synthesized audio with no external samples. There are no live account details or private notes in the assets.
+| Asset | Use |
+| --- | --- |
+| [Window capture](demo-page.png) | A 449 × 884 screenshot of a library with fictional notes |
+| [Poster](poster.png) | The frame at three seconds, 1080 × 1350 |
+| [Preview card](xenolith.svg) | A 1200 × 630 image for sharing |
+| [README header](header.svg) | The horizontal Xenolith wordmark |
+
+The video uses the window capture. The diagram and conversation illustrate
+the workflow. The timing is for the edit. The MP4 uses H.264 at 24 fps,
+1080 × 1350, with an original stereo AAC soundtrack.
 
 ## Rendering
 

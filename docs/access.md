@@ -1,24 +1,28 @@
 # Spaces and access
 
-Shared context is kept in spaces. The folder itself is this machine's space,
-`machine:local`. Every other space has the same layout, in
-`spaces/<kind>/<name>/` inside it ([FORMAT.md](../FORMAT.md#spaces)):
+To open the library, [pair a browser](#pair-a-browser). To give a client
+limited access, [pair an app](clients.md#pair-an-app) or
+[set up project access for workers](projects.md).
 
-| Space | Holds |
+A space has its own inbox, pages, log, history and curator. A read in
+`machine:local` stays in that space. Other spaces live under
+[`spaces/<kind>/<name>/`](../FORMAT.md#spaces).
+
+| Space | Contents |
 | --- | --- |
-| `project:<name>` | one project's context |
-| `identity:<name>` | what belongs to one identity: an account, a persona |
-| `actor:<slug>` | an actor's own notes, such as an always-on agent's |
-| `machine:<name>` | one machine's context; `machine:local` is this one |
+| `machine:local` | This computer's library |
+| `machine:<name>` | Another named machine's notes |
+| `project:<name>` | Decisions and notes for one project |
+| `identity:<name>` | Notes for an account or persona |
+| `actor:<slug>` | An actor's notes, such as those of an always-on agent |
 
-Every tool takes `space`, and a space you name always wins. Without it, a call
-works in this machine's default space: `machine:local` unless `defaultSpace` in
-`config.json` names another ([the default space](#the-default-space)), or, for a
-token's holder, the first space it may use. `context_start` names the space,
-says when it is the machine's default, and lists the others the caller can use.
-A note logged to a space that doesn't exist yet starts it; a read never does.
-Each space has its own inbox, pages, log, history and curator, and reads in
-`machine:local` never reach into `spaces/`.
+Use `context_start` to check the current space and the others available
+to the caller. Set `space` explicitly to choose a permitted space. Otherwise
+the machine uses its default, initially `machine:local`. A token holder
+defaults to the first space the token permits.
+
+Saving the first note creates a space if the caller has permission.
+A read never creates a space.
 
 ## The default space
 
@@ -118,22 +122,25 @@ never enables anonymous requests.
 
 ## The owner key
 
+At startup the service writes a fresh key to `runtime/owner.key`. Only
+the owner and service account should have access. The tray and CLI verify
+the service before sending credentials. Opening the tray window signs you in.
+
 ### Pair a browser
 
-At startup the service writes a new random key to `runtime/owner.key`,
-accessible to the owner and service account. The tray and CLI challenge
-the service before sending credentials. Opening the tray window signs
-you in. A browser starts at the sign-in screen unless it already has a
-session or an authenticated gateway supplies the owner credential.
+A paired browser has full owner access, including approvals, deletion and
+app enrollment. For limited access, [pair an app](clients.md#pair-an-app).
 
-Open the browser address shown in Settings. On the same computer the
-default is `http://127.0.0.1:47850/ui/`. Choose **Settings → Connect a browser → Create one-time code**
-in the tray window.
-Alternatively run `xenolith pair` on the server as its owner. Paste the code
-only into that Xenolith sign-in screen. It grants full owner access, including
-approvals, deletion and app enrollment. It works once for five minutes.
-Creating another browser code cancels the previous code. Use **Settings →
-Sign out** to revoke the session. Bookmark the page URL without credentials.
+1. Open the browser address shown in Settings. On the server itself, the
+   default is `http://127.0.0.1:47850/ui/`.
+2. Run `xenolith pair` on the server as its owner. Or open Settings in
+   the tray window, select `Connect a browser` and choose `Create one-time code`.
+3. Paste the code only into that server's sign-in screen. The code works
+   once for five minutes. A new code cancels the previous one.
+4. Bookmark the page URL without credentials. To revoke this browser's
+   session, choose `Sign out` in Settings.
+
+#### Session lifetime
 
 Sessions last up to 12 hours by default. To allow two weeks, set
 `"browserSessionHours": 336` in the server's `config.json` and restart the
@@ -142,7 +149,8 @@ The limit starts at pairing. A restart never renews it. Reducing the
 limit caps existing sessions when the service starts again.
 
 By default access stays in the current tab and ends on server restart.
-On direct HTTPS, select **Stay signed in on this browser** on a trusted
+In [source builds](install.md#where-to-find-a-build) with direct HTTPS,
+select `Stay signed in on this browser` on a trusted
 device to keep access across restarts and upgrades. Settings shows the
 expiry in your chosen time zone. Browsers paired with a version that kept
 sessions only in memory need to pair once after the upgrade. Use a

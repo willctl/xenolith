@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 264" width="1200" height="264" role="img" aria-labelledby="title desc">
+  <title id="title">Xenolith</title>
+  <desc id="desc">Shared project notes</desc>
+  <defs>
+    <radialGradient id="light" cx="76%" cy="51%" r="49%">
+      <stop stop-color="#104d45"/><stop offset="1" stop-color="#091018"/>
+    </radialGradient>
+    <linearGradient id="fade">
+      <stop stop-color="#091018"/><stop offset=".32" stop-color="#091018"/>
+      <stop offset=".59" stop-color="#091018" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.05" fill="#9ce7f5" opacity=".18"/>
+    </pattern>
+    <clipPath id="frame"><rect width="1200" height="264" rx="18"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="264" fill="url(#light)"/>
+    <rect width="1200" height="264" fill="url(#dots)"/>
+    <g fill="none" stroke="#6ce1c4" opacity=".34">
+      <circle cx="903" cy="133" r="131"/><circle cx="903" cy="133" r="146"/>
+      <circle cx="903" cy="133" r="194"/>
+      <g transform="rotate(-19 903 133)">
+        <ellipse cx="903" cy="133" rx="323" ry="62"/>
+        <ellipse cx="903" cy="133" rx="383" ry="90"/>
+      </g>
+    </g>
+    <path fill="#73ffbe" d="m725 119 23 -8 -9 17z m333 4 17 -14 -2 17z m-53 94 16 -8 -6 12z m-198 -177 11 -6 4 12z"/>
+    <path fill="#50bda6" d="m699 78 8 7 -12 3z m386 86 18 -6 -13 16z m-277 29 11 5 -9 6z m339 -129 16 -7 -5 11z"/>
+    <g transform="translate(784 11) scale(.94)">
+    <path fill="#09141B" d="M9 143L35 69L102 21L148 24L132 75L156 86L146 126L194 103L209 114L238 96L240 154L205 209L125 246L48 216Z"/>
+    <!-- Overlapping planes keep antialiasing from exposing a bright hairline at a join. -->
+    <path fill="#16715E" d="M16 142L40 73L104 28L139 30L120 79L144 92L130 142L193 113L208 123L232 108L233 152L199 204L125 238L53 210Z"/>
+    <path fill="#1A9573" d="M18 141L41 74L105 29L139 30L76 128L63 175Z"/>
+    <path fill="#B0FFDB" d="M34 92L40 73L104 28L139 30L80 69L54 107L46 110Z"/>
+    <path fill="#31C28F" d="M16 142L40 73L54 107L63 175L32 169Z"/>
+    <path fill="#146454" d="M16 142L63 175L82 193L53 210Z"/>
+    <path fill="#0B3436" d="M53 210L63 175L110 200L153 221L125 238Z"/>
+    <path fill="#0E4744" d="M110 200L163 175L199 204L125 238Z"/>
+    <path fill="#1C8064" d="M125 238L163 175L218 172L199 204Z"/>
+    <path fill="#2FC090" d="M163 175L232 133L233 152L199 204Z"/>
+    <path class="tile" fill="#39FF9F" d="M115 66L139 30L120 79L144 92L130 142L193 113L208 123L223 116L163 175L110 200L102 143L100 128Z"/>
+    <path fill="#87FFCB" d="M208 123L232 108L233 152L163 175Z"/>
+    <path fill="#05070A" d="M127 53L111 83L133 96L115 147L98 126L107 177L158 166L208 123L193 113L130 142L144 92L120 79Z"/>
+    <path fill="#0B232B" d="M110 83L149 66L196 91L194 116L152 152L110 163L130 99Z"/>
+    <path fill="#16847B" d="M110 163L131 102L147 125L192 108L154 142Z"/>
+    <path class="tile" fill="#39FF9F" d="M103 171L130 108L139 135L172 125L152 145Z"/>
+    <path fill="#5FE1FF" d="M132 142L152 91L176 86L167 112Z"/>
+    <path fill="#BDFFF1" d="M111 161L138 122L146 133Z"/>
+    <path fill="#09141B" d="M151 52L170 9L222 31L248 77L211 102L194 88L169 96L177 72Z"/>
+    <path fill="#0D4341" d="M160 50L174 18L216 37L238 75L212 92L194 79L181 84L187 69Z"/>
+    <path fill="#16866D" d="M183 36L216 37L238 75L214 68Z"/>
+    <path fill="#B0FFDB" d="M160 50L174 18L216 37L193 46Z"/>
+    <path fill="#5FE1FF" d="M160 50L193 58L187 69Z"/>
+    <path fill="#AEFFF0" d="M132 142L152 91L176 86Z"/>
+    <path class="tile" fill="#39FF9F" d="M196 99L201 104L196 109L191 104Z"/>
+    <path class="detail" fill="#ACFFDD" d="M99 114L105 94L110 107Z"/>
+    <path class="tile detail" fill="#39FF9F" d="M28 149L54 157L45 160Z"/>
+    <path class="detail" fill="#05070A" d="M77 188L92 160L88 182L98 186L102 205L91 190Z"/>
+    <path class="tile detail" fill="#39FF9F" d="M128 195L171 170L148 190L141 189Z"/>
+    <path class="detail" fill="#0B3436" d="M201 174L226 147L218 165Z"/>
+    <path class="tile detail" fill="#39FF9F" d="M68 106L82 86L72 110L68 126Z"/>
+    <path class="detail" fill="#B0FFDB" d="M55 120L58 139L53 134Z"/>
+    <path class="detail" fill="#5FE1FF" d="M124 73L134 54L139 69Z"/>
+      </g>
+    <circle cx="702" cy="144" r="9" fill="#77eeff" opacity=".1"/><circle cx="702" cy="144" r="3" fill="#77eeff"/>
+    <circle cx="798" cy="225" r="12" fill="#77eeff" opacity=".1"/><circle cx="798" cy="225" r="4" fill="#77eeff"/>
+    <circle cx="1061" cy="16" r="9" fill="#77eeff" opacity=".1"/><circle cx="1061" cy="16" r="3" fill="#77eeff"/>
+    <circle cx="1051" cy="145" r="9" fill="#77eeff" opacity=".1"/><circle cx="1051" cy="145" r="3" fill="#77eeff"/>
+    <circle cx="1005" cy="260" r="6" fill="#77eeff" opacity=".1"/><circle cx="1005" cy="260" r="2" fill="#77eeff"/>
+    <rect width="1200" height="264" fill="url(#fade)"/>
+    <g font-family="Arial, Liberation Sans, sans-serif">
+      <text x="62" y="147" font-size="110" font-weight="700" letter-spacing="-5" fill="#f1f8fa">Xeno<tspan fill="#59f6af">lith</tspan></text>
+      <text x="70" y="204" font-size="36" letter-spacing=".8" fill="#c2d2e0">Shared project notes</text>
+    </g>
+  </g>
+</svg>

@@ -6,27 +6,23 @@ See [implementation rules and tests](invariants.md) for the checks that cover ea
 
 ## Where things are
 
-- `rust/`: the programs that ship, in their own workspace and `Cargo.lock`. `crates/core`
-  (xenolith-core: the folder, curator, held changes, search, spaces and their chains, the
-  library upgrades, grants and access, on xenolib-id, -log, -authz and -harness), `crates/mcp`
-  (xenolith-mcp: the MCP server's tools, resources and prompts), `crates/cli` (`xenolith`: the
-  stdio server, the session hook, the commands and the installer, on the core alone, since the hook starts it for every conversation), `crates/service`
-  (`xenolith-service`: the HTTP service, the window API, the curator and the Windows service),
-  `crates/net` (xenolith-net: Xenolith between machines on xenolib-net, `xenolith/sync/2` and
-  `xenolith/join/1` on its own endpoint, and sync/2 over XenoNet's forward in shared mode
-  (`shared.rs`), so iroh and tokio; only the service takes it; what sync keeps in
-  `<state>/sync/` and what its entries do to the folder are the core's `sync.rs`, what it holds of
-  XenoNet (the grant, the chains, binding a peer to its machine) the core's `xenonet.rs`) and `crates/tray` (`xenolith-tray`). Nothing but xenolith-net and the
-  service may reach tokio, reqwest, rustls or iroh (`scripts/light.mjs`).
-- `ui/`: the shared browser and tray window. Rust compiles to Wasm, and wgpu renders the
-  crystal on WebGPU with an SVG fallback. `npm run build` places it in `dist/runtime/ui`.
-- `test/*.mjs`: the behaviour suites, run against the Rust programs. `eval/` and `scripts/eval.mjs`:
-  the memory eval. `protocol/PROTOCOL.md`: what every connected app is told to do. `FORMAT.md`:
-  the folder's format, for programs that read it (XenoNet among them).
-- `scripts/`: the window's build, the icons, the release payload and archives (`package.mjs`,
-  `archive.mjs`, `verify-archive.mjs`, `release-draft.mjs`), `install-local`, `ui:preview`, the
-  eval and the bench. `scripts/lib.mjs` and `scripts/paths.mjs` hold what the
-  scripts and tests need of an installed Xenolith.
+| Path | What to change here |
+| --- | --- |
+| [core](../rust/crates/core) | Markdown files, search, filing, approvals, grants and space history |
+| [mcp](../rust/crates/mcp) | Tools, resources and prompts |
+| [cli](../rust/crates/cli) | The `xenolith` command, stdio server, hooks and installer |
+| [service](../rust/crates/service) | HTTP, the window API, curator process and Windows service |
+| [net](../rust/crates/net) | Peer connections, joining and sync over XenoNet |
+| [tray](../rust/crates/tray) | Tray and menu bar controls |
+| [ui](../ui) | Rust and WebAssembly window shared by the browser and tray |
+| [test](../test) and [eval](../eval) | Behavior tests and [memory evaluations](memory-eval.md) |
+| [scripts](../scripts) | Build, packaging, archive verification, previews and benchmarks |
+
+Keep network dependencies in `net` and `service`. [The dependency check](../scripts/light.mjs)
+keeps them out of the CLI and other crates. The core owns sync state and
+file changes. The network crate handles `xenolith/sync/2` and `xenolith/join/1`.
+
+[Client protocol](../protocol/PROTOCOL.md) · [File format](../FORMAT.md)
 
 ## Build and check
 
