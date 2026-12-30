@@ -1,0 +1,108 @@
+# Dependency policy for rust/ and ui/.
+[graph]
+# The platforms Xenolith ships for.
+targets = [
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin",
+  "x86_64-unknown-linux-gnu",
+  "aarch64-unknown-linux-gnu",
+  "x86_64-pc-windows-msvc",
+  "aarch64-pc-windows-msvc",
+]
+
+[advisories]
+# Every RustSec advisory fails the check: vulnerable, unsound, unmaintained
+# or yanked. An exception goes in `ignore` with its reason.
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+ignore = [
+  # chrono is unmaintained, with no fixed version and no vulnerability
+  # named. a2a-lf and iroh's netwatch depend on it, and Xenolith uses it
+  # directly; moving off it is its own change, not a lint fix.
+  { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained; it comes in through a2a-lf and iroh's netwatch" },
+  # Xenolith's tray on Linux: gtk 0.18, which tray-icon, muda and wry build
+  # on. glib's VariantStrIter is unsound; the tray never iterates a variant's
+  # strings. proc-macro-error is unmaintained, a build-time macro under
+  # glib-macros.
+  { id = "RUSTSEC-2024-0429", reason = "Xenolith's tray: glib 0.18 under gtk, and the tray never uses VariantStrIter" },
+  { id = "RUSTSEC-2024-0370", reason = "Xenolith's tray: a build-time macro under glib-macros 0.18" },
+]
+
+[licenses]
+confidence-threshold = 0.93
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "ISC",
+  "Unicode-3.0",
+  "Zlib",
+  # subtle, which rustls (the service's HTTPS client) uses for its
+  # constant-time comparisons.
+  "BSD-3-Clause",
+]
+
+# A licence the list above doesn't allow, for one crate alone, with why.
+# Another crate under the same licence fails the check until it's added
+# here with its own reason.
+[[licenses.exceptions]]
+# notify, the file watcher the adapters push sessions' changes from
+# (FSEvents, inotify, ReadDirectoryChangesW behind one API), which no
+# crate under the licenses above does across all three. CC0 is a public
+# domain dedication with a fallback licence that asks less than MIT, so
+# it fits Xenolith's MIT.
+crate = "notify"
+allow = ["CC0-1.0"]
+
+[[licenses.exceptions]]
+# xxhash-rust, which notify 9 hashes a polled file's contents with. The
+# Boost licence asks for its notice in the source alone, not beside a
+# binary, which is less than MIT does.
+crate = "xxhash-rust"
+allow = ["BSL-1.0"]
+
+[[licenses.exceptions]]
+# webpki-roots, Mozilla's root certificates as data, which iroh-relay
+# always builds in to check a relay's TLS certificate (not optional
+# there). CDLA-Permissive-2.0 is a data licence: share the data freely,
+# keep its notice, no conditions on the code that uses it. That fits
+# Xenolith's MIT.
+crate = "webpki-roots"
+allow = ["CDLA-Permissive-2.0"]
+
+[[licenses.exceptions]]
+# spez, a small macro crate n0-error (iroh's errors) builds on.
+# BSD-2-Clause asks for the notice to be kept, as MIT does, and less than
+# the BSD-3-Clause allowed above.
+crate = "spez"
+allow = ["BSD-2-Clause"]
+
+[[licenses.exceptions]]
+# option-ext, through dirs, which Xenolith's tray takes for the system's
+# folders (tray-icon, wry). MPL-2.0 applies file by file to the crate's own
+# files, used here unchanged, and asks nothing of the code beside them.
+crate = "option-ext"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+# target-lexicon, which system-deps reads target triples with in the build
+# scripts of Xenolith's tray on Linux (GTK). The LLVM exception only lifts
+# Apache-2.0's conditions on compiled code.
+crate = "target-lexicon"
+allow = ["Apache-2.0 WITH LLVM-exception"]
+
+[licenses.private]
+# Xenolith's own crates aren't published.
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# The workspace's own crates are path dependencies.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+# Only the shared crates may come from Git.
+allow-git = ["https://github.com/willctl/xenolib"]

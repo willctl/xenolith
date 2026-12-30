@@ -1,0 +1,8 @@
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.mp4 binary
+*.woff2 binary
+# Log examples use Markdown hard breaks as part of the format.
+FORMAT.md whitespace=-blank-at-eol
+eval/synthetic/wiki/log/**/*.md whitespace=-blank-at-eol
