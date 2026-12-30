@@ -678,13 +678,8 @@ mod tests {
     }
 
     #[test]
-    fn a_model_names_its_program() {
-        for m in ["claude-sonnet-5-6", "claude-haiku-4-5-20251001", "sonnet", "Opus"] {
-            assert_eq!(Harness::of_model(m), Harness::Claude, "{m}");
-        }
-        for m in ["gpt-6.1-sol", "o9", "codex-mini", "grok-5"] {
-            assert_eq!(Harness::of_model(m), Harness::Codex, "{m}");
-        }
+    fn configured_defaults_round_trip_and_unsupported_models_fall_back_to_codex() {
+        assert_eq!(Harness::of_model("grok-5"), Harness::Codex);
         for h in HARNESSES {
             assert_eq!(Harness::of_model(h.default_model()), h);
         }

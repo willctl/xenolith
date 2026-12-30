@@ -1,8 +1,8 @@
-// Fetching a space's curator feed from any member that holds it (review revision 14), on loopback
+// Fetching a space's curator feed from any member that holds it, on loopback
 // in one process: with the curator away, one member fills another; a holder that claims more and
 // never answers is skipped after its ten seconds; a holder that holds an Unshare serves the removed
-// member nothing; and a member's Want for a note feed, or for a space it isn't in, gets nothing
-// (revision 12). The rogue members here are bare link/2 endpoints with a member's keys, speaking
+// member nothing; and a member's Want for a note feed, or for a space it isn't in, gets nothing.
+// The rogue members here are bare link/2 endpoints with a member's keys, speaking
 // sync/2 by hand: what a member's Xenolith could do if it were changed to.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]

@@ -592,10 +592,10 @@ pub fn is_shared(space: &Space) -> bool {
 /// What `draft` makes for the person's device to sign.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Draft {
-    /// The space goes from the standalone owner key to the person `to` (review revision 21).
+    /// The space goes from the standalone owner key to the person `to`.
     MoveOwner { to: String },
     /// The space is shared into a network at `level`: its members' bound Xenoliths read it
-    /// (revision 7's explicit Share, offered at the window).
+    /// (explicit Share, offered at the window).
     ShareNetwork { network: String, level: Level },
 }
 
@@ -691,7 +691,7 @@ pub fn sequence_side(paths: &AppPaths, root: &Path, address: &SpaceId, side: &Va
 
 /// The networks a project's space is held back from at once, before an unshare records it: the
 /// ones it's shared into whose sharing, as this machine's XenoNet says (`sharing`: each network's
-/// "all" or list of project ids), no longer takes its project (revision 7). XenoNet's word only
+/// "all" or list of project ids), no longer takes its project. XenoNet's word only
 /// narrows: a network it says nothing of, or a space about no project, holds nothing back.
 pub fn narrowed(space: &Space, sharing: &Value) -> BTreeSet<String> {
     narrowed_of(&space.view().about, network_shares(space).into_iter().map(|(n, _)| n), sharing)
@@ -768,7 +768,7 @@ pub fn share(paths: &AppPaths, root: &Path, address: &SpaceId, key: &str, endpoi
 }
 
 /// Unshares `address` from another Xenolith's context key: a side entry, valid at any place in the
-/// chain and in force from where each holder stores it (review revision 10b), so narrowing never
+/// chain and in force from where each holder stores it, so narrowing never
 /// waits on anyone. Signed as the owner, on the curator's machine.
 pub fn unshare(paths: &AppPaths, root: &Path, address: &SpaceId, key: &str, owner: &dyn Signer, context: &dyn Signer, now: i64) -> Result<Value, String> {
     let subject = Subject::parse(&format!("key:{key}")).ok_or_else(|| format!("{key} isn't a Xenolith's context key id (xns1_…)"))?;

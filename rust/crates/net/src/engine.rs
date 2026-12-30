@@ -1,14 +1,14 @@
 //! The worker behind sync/2: what arrives, what goes, and the folder. Every file it reads or
-//! writes, it does here, on its own thread, so the endpoint's thread never waits on a disk
-//! (review revision 36). `Machine` is link/2's side of it: it answers from a snapshot the worker
+//! writes, it does here, on its own thread, so the endpoint's thread never waits on a disk.
+//! `Machine` is link/2's side of it: it answers from a snapshot the worker
 //! keeps (`Snap`) and hands everything else over as a `Job`.
 //!
-//! **Holders** (review revision 14). Every member keeps the curator's entries it took (`Relay`),
+//! **Holders**. Every member keeps the curator's entries it took (`Relay`),
 //! and its connections to the other members its chain lists, so with the curator away one member
 //! fills another: a member whose hello shows more of the curator's feed is asked, one at a time,
 //! for ten seconds each (xenolib-net's `holder::Fetches`), and answers by xenolib-net's
 //! `holder::serve_in` with this Xenolith's own copy of the chain deciding (`SpaceHolds`): only a
-//! member at read or above, only the curator's feed (never a note, revision 12), at the per-peer
+//! member at read or above, only the curator's feed (never a note), at the per-peer
 //! rate limits. A requester whose chain differs from the holder's has its Want held until the
 //! holder took the requester's chain, so a holder that is behind learns first (an Unshare among
 //! it, say). Entries travel only over authenticated QUIC between admitted members, unsealed: a
@@ -18,9 +18,9 @@
 //! machine, admitted when it's a member of a network this machine is in (by the rosters XenoNet
 //! sent, verified here), and bound to a context key by its hello's grant (`Bound`). It's in a
 //! space only by a `Share{network}` of a network both are in (`Worker::role`), never by a share to
-//! a key: those are the own endpoint's (review revision 16c). A member that holds nothing of a
+//! a key: those are the own endpoint's. A member that holds nothing of a
 //! space yet takes its chain from its curator when the space's owner is the person who owns a
-//! network both are in (revision 6).
+//! network both are in.
 
 use crate::hello::{self, Bindings, Nonces, Told, Where};
 use crate::{Config, Net, hex, unhex};
@@ -333,7 +333,7 @@ enum Role {
 
 /// A space's chain as a holder decides on it (xenolib-net's `holder::Holds`): this Xenolith's own
 /// copy. A requester is a member at read or above at the endpoint its share names, speaking as
-/// its key; only the curator's feed is served (revision 12).
+/// its key; only the curator's feed is served.
 struct SpaceHolds<'a> {
     group: &'a str,
     space: &'a Space,
@@ -387,13 +387,13 @@ struct Worker {
     /// The peers over the forward whose hello bound them to their machine.
     bound: BTreeMap<PeerId, Bound>,
     /// Spaces a bound peer told of that this Xenolith holds nothing of, by the endpoints that
-    /// told: admitted for them until the chain comes (revision 6).
+    /// told: admitted for them until the chain comes.
     offered: BTreeMap<String, BTreeSet<String>>,
     fwd_groups: BTreeSet<String>,
     /// What the grant XenoNet gave names, as the chains check it.
     grant_said: Value,
     /// What each network sees of this machine's projects, as XenoNet last said (`sharing`), and
-    /// the networks each project's space is held back from by it (revision 7), by space.
+    /// the networks each project's space is held back from by it, by space.
     sharing: Value,
     narrowed: BTreeMap<String, BTreeSet<String>>,
     /// The spaces last said to XenoNet's window.
@@ -700,7 +700,7 @@ impl Worker {
 
     /// What a peer bound over the forward is in space `id`: in by a share into a network both are
     /// in, at the highest such level, or the curator by its key. Never by a share to a key, which
-    /// is the own endpoint's (review revision 16c).
+    /// is the own endpoint's.
     fn network_role(&self, id: &str, b: &Bound) -> Option<Role> {
         let h = self.held.get(id)?;
         let mine = self.my_networks();
@@ -928,7 +928,7 @@ impl Worker {
                 admit.entry(id.clone()).or_default().insert(ep.clone());
                 keep.insert(ep);
                 // The other members: each may hold the curator's feed for this one, and this one
-                // for each (revision 14).
+                // for each.
                 for m in chains::members(&h.space).into_iter().filter(|m| m.key != self.me && m.level >= Level::Read) {
                     bind.entry(m.endpoint.clone()).or_default().entry(m.key.clone()).or_default().insert(id.clone());
                     tell.entry(m.endpoint.clone()).or_default().push(told.clone());
@@ -963,7 +963,7 @@ impl Worker {
         }
         // Over the forward (shared mode): each network this machine is in admits its members, and
         // a space shared into one of them is told of to them; a curator keeps a connection to
-        // each, a member to its curator once it's bound (revision 16c).
+        // each, a member to its curator once it's bound.
         let mut fwd_tell: BTreeMap<String, Vec<Told>> = BTreeMap::new();
         let mut fwd_admit: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let mut fwd_keep: BTreeSet<String> = BTreeSet::new();
@@ -1009,7 +1009,7 @@ impl Worker {
         }
         // A connected member this Xenolith can now tell of a space it couldn't before hears of it
         // only in a hello: its connection closes, and its next dial carries a hello that names
-        // the space (revision 6).
+        // the space.
         let mut grew = vec![];
         let mut fwd_grew = vec![];
         let mut changed = vec![];
@@ -1377,7 +1377,7 @@ impl Worker {
             }
         }
         // A space its curator tells of that this Xenolith follows everything of that curator for,
-        // and holds nothing of yet: followed from now on, and its chain asked for (revision 6).
+        // and holds nothing of yet: followed from now on, and its chain asked for.
         let mut more = vec![];
         for t in &told {
             if self.held.contains_key(&t.space) || self.follow_for(&t.space).is_some() {
@@ -1441,7 +1441,7 @@ impl Worker {
     }
 
     /// A peer's hello over the forward, bound to its machine: its spaces this Xenolith holds
-    /// nothing of yet are asked for (revision 6), and its curator's chain decides once it's here.
+    /// nothing of yet are asked for, and its curator's chain decides once it's here.
     fn bound_hello(&mut self, peer: PeerId, key: VerifyingKey, told: &[Told], b: Bound) {
         let ep = hex(peer.0);
         let new = self.bound.get(&peer) != Some(&b);
@@ -1467,8 +1467,8 @@ impl Worker {
 
     /// The chain of a space a bound peer told of, which this Xenolith holds nothing of: taken when
     /// the peer is its curator, it's shared into a network this machine is in, and its owner is
-    /// the person who owns a network both are in (revision 6; what a space is about is the
-    /// owner's to say, revision 8).
+    /// the person who owns a network both are in (what a space is about is the
+    /// owner's to say).
     fn take_offered(&mut self, peer: PeerId, group: &str, b: &Bound, chain: &Value) {
         let space = match Space::from_json(self.known.space_policy(), chain) {
             Ok(s) if s.id() == group => s,
@@ -1604,7 +1604,7 @@ impl Worker {
             return;
         }
         // An author's own entries from its own connection, or the curator's from a member that
-        // holds them (revision 14): nothing else is relayed, a note least of all (revision 12).
+        // holds them: nothing else is relayed, a note least of all.
         let curator = self.held[&group].space.view().curator.clone();
         let relayed = env.author != key.id();
         let (author, role) = if relayed {
@@ -1708,7 +1708,7 @@ impl Worker {
         match role {
             Role::Member(level) => {
                 let who = format!("key:{}", key.id());
-                // The person's own note from another of their machines keeps its source (revision 35).
+                // The person's own note from another of their machines keeps its source.
                 let owner = self.held.get(id).and_then(|h| h.space.view().owner.person().map(String::from));
                 let person =
                     self.bound.values().find(|b| b.key == key.id()).filter(|b| owner.as_deref().is_some_and(|o| xenolith_core::xenonet::speaks_for(&self.known, b, o))).map(|b| b.machine.clone());
@@ -1728,7 +1728,7 @@ impl Worker {
     }
 
     /// The curator's entry in a member's copy. A copy's edit not proposed yet goes first, so the
-    /// curator's version never drops it (revision 34).
+    /// curator's version never drops it.
     fn materialise(&mut self, id: &str, dir: &std::path::Path, e: &FeedEntry, text: Option<&str>) {
         let epoch = u32::try_from(e.body["epoch"].as_u64().unwrap_or(0)).unwrap_or(0);
         if epoch < self.held[id].space.view().epoch {

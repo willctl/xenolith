@@ -1,7 +1,7 @@
 //! sync/2's hello: a Xenolith's context key speaking for its endpoint, on one connection.
 //!
 //! The endpoint's transport key authenticates the connection (QUIC), and a share names both the
-//! member's context key and its endpoint id (review revision 15), so each side checks that the
+//! member's context key and its endpoint id, so each side checks that the
 //! other's context key is the one its chains bind to that endpoint before anything of the
 //! connection's spaces is read. The context key signs, after the tag `xenolith-sync-hello/1`:
 //! both endpoint ids, a nonce, the time, the spaces it tells the peer of and the connection's own
@@ -17,7 +17,7 @@
 //!
 //! It also says where the sender's endpoint is (`addrs`) and, from a curator, where the other members
 //! of those spaces were last (`peers`), so members can reach each other with the curator away
-//! (revision 14's holders). Those are hints: QUIC checks the endpoint id at every dial.
+//! (holders). Those are hints: QUIC checks the endpoint id at every dial.
 //!
 //! Over XenoNet's forward (shared mode) the endpoint ids are the two machines' XenoNets', the
 //! keying material is what XenoNet's header gave for the connection it terminates, and the hello

@@ -162,7 +162,7 @@ fn a_member_and_its_curator_sync_a_space_and_strangers_get_nothing() {
     assert!(chains::of_address(&b.paths, &address).is_some(), "the member holds the chain");
 
     // A space shared with the member while they're connected reaches it, though it held nothing
-    // of it (revision 6).
+    // of it.
     let beta = xenolith_core::spaces::SpaceId::parse("project:beta").unwrap();
     xenolith_core::spaces::create(&a.root, &beta).unwrap();
     fs::write(a.root.join("spaces").join("project").join("beta").join("pages").join("plan.md"), page("Beta plan", "Start small.")).unwrap();

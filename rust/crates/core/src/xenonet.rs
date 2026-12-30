@@ -1,5 +1,5 @@
 //! Shared mode: what this Xenolith holds of the XenoNet on its machine, and how it binds a peer's
-//! context key to that peer's machine (phase 6, commit 16; review revisions 16, 22, 23, 35).
+//! context key to that peer's machine.
 //!
 //! - **The grant.** XenoNet gives this Xenolith an actor grant (a Biscuit under the machine's
 //!   token root) that names `forward(xenolith/sync/2)`, so XenoNet carries sync/2 over its own
@@ -17,9 +17,8 @@
 //!   owns the endpoint the connection comes from, its machine key certified the root, and the
 //!   grant names that key (`bind_hello`). A grant without `key(id)`, a copy used from another
 //!   machine's connection, or a root another machine certified binds nothing.
-//! - **Who owns what** (revision 8): a person owns themselves; a machine (by its signing key) and
-//!   its actors are owned by the person whose network it's in (`Owners`). Projects' owners come
-//!   from XenoNet later (commit 18), so a space binds to a project only then.
+//! - **Who owns what**: a person owns themselves; a machine (by its signing key) and
+//!   its actors are owned by the person whose network it's in (`Owners`).
 
 use crate::paths::AppPaths;
 use crate::wiki;
@@ -324,7 +323,7 @@ pub fn bind_hello(known: &Known, endpoint: &str, key: &str, grant: Option<&str>,
 }
 
 /// The copy of `token` a hello carries: every action refused (`check if false`), so no door of
-/// XenoNet's or Xenolith's takes it, and over in an hour (review revision 16b).
+/// XenoNet's or Xenolith's takes it, and over in an hour.
 pub fn narrow_for_hello(token: &Token, now: i64) -> Result<Token, String> {
     token.attenuate(&Narrowing::Actions(vec![])).and_then(|t| t.attenuate(&Narrowing::Until(now + HELLO_GRANT_MS))).map_err(|e| e.message)
 }
@@ -346,7 +345,7 @@ pub fn hello_grant(known: &Known, me: &str, text: &str, now: i64) -> Result<(Str
     Err(why)
 }
 
-/// Whether a note from `bound` may keep the person's `user` source (revision 35): its machine's
+/// Whether a note from `bound` may keep the person's `user` source: its machine's
 /// device is an active device of `owner`, the space's person owner, by the person chain held.
 pub fn speaks_for(known: &Known, bound: &Bound, owner: &str) -> bool {
     let Some(device) = &bound.device else { return false };

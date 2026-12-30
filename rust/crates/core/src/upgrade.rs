@@ -19,8 +19,6 @@
 //!   holds nothing of 1.x's sync or pairing, counts as upgraded at once (`open_folder`): there's no
 //!   1.x data to keep, and nothing to roll back to, so asking first would only add a step.
 //!
-//! Deferred: comparing a restored state folder's stored feed incarnation with the feed's last entry
-//! (review revision 33f). Xenolith keeps no feeds until sync/2, so there's no incarnation yet.
 
 use crate::chains::{self, Change, Report};
 use crate::paths::AppPaths;

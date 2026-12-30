@@ -148,8 +148,7 @@ impl OwnerSigner {
 
     /// The key, for the one entry it may sign without the owner key presented: a move of a space
     /// it owns to the person, drafted for XenoNet's window. The chain takes that move only to a
-    /// person and only with their device's signature and presence beside the key's (review
-    /// revision 21), so the key alone gives nothing away by it.
+    /// person and only with their device's signature and presence beside the key's, so the key alone gives nothing away by it.
     pub fn to_person(&self) -> &dyn Signer {
         &self.0
     }
@@ -255,7 +254,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(home);
     }
 
-    /// Revision 21, with this Xenolith's own keys under XenoNet's space policy: an agent that can
+    /// With this Xenolith's own keys under XenoNet's space policy: an agent that can
     /// read the standalone owner key can sign as it, and still can't move a space to a key of its
     /// own, or share it into a network.
     #[test]

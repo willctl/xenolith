@@ -1,13 +1,12 @@
-//! Shared mode: sync/2 over the XenoNet on this machine (phase 6, commit 16; review revisions 16,
-//! 17d, 18, 22). XenoNet carries sync/2 for this Xenolith over its own endpoint (`forward(alpn)`,
+//! Shared mode: sync/2 over the XenoNet on this machine. XenoNet carries sync/2 for this Xenolith over its own endpoint (`forward(alpn)`,
 //! xenolib-net's `forward`), so the members of the networks this machine is in reach it with no
 //! pairing and no endpoint of its own.
 //!
-//! - **Per peer, not once at start** (revision 18). This runs beside the own endpoint, not instead
+//! - **Per peer, not once at start**. This runs beside the own endpoint, not instead
 //!   of it: standalone peers (shares to a key) go over the own endpoint, network members over the
 //!   forward. It watches XenoNet's runtime folder and the grant's file (a push watch), and attaches
 //!   when the socket and a grant are there, again whenever XenoNet restarts.
-//! - **The socket's server** (revision 17d) must be this account's: the socket file is this
+//! - **The socket's server** must be this account's: the socket file is this
 //!   account's and no one else may use it, and the process that answers on it runs as this
 //!   account (`getpeereid`). Only then does the grant go to it. On Windows XenoNet's socket is a
 //!   named pipe, not built yet, so shared mode is off there.

@@ -8,15 +8,15 @@
 //!   follow record (`Follow`), which joining (`xenolith join`, xenolith-net's join/1) writes.
 //! - **Feeds.** Each Xenolith writes one feed per space (`Outbox`, append-only, `<state>/sync/out/`):
 //!   a member's notes (`ctx.note`) and its edits of the pages it holds (`ctx.propose`), sent to the
-//!   curator alone (review revision 12); the curator's pages, removals and log days (`ctx.page`,
+//!   curator alone; the curator's pages, removals and log days (`ctx.page`,
 //!   `ctx.remove`, `ctx.log`), sent to every member. What it took of other feeds is `Feeds`, a
 //!   xenolib-log `FeedStore` per space, so each entry is applied once, in its author's order.
 //! - **Holders.** A member keeps the curator's entries it took (`Relay`, `<state>/sync/held/`) and
 //!   where the other members were said to be (`Addrs`), so with the curator away one member fills
-//!   another (review revision 14; xenolith-net's engine decides who is served what).
+//!   another (xenolith-net's engine decides who is served what).
 //! - **Texts apart.** An entry names its text by SHA-256 (`text: {sha256, bytes}`) and the text
 //!   travels beside it; texts are kept in `<state>/sync/blobs/` by that hash, so `forget` can drop
-//!   them and the entries still serve (revision 13).
+//!   them and the entries still serve.
 //! - **On the curator,** a note or an edit becomes what 1.x's sync made of it: a note in the
 //!   space's inbox, for its curator to file; a replace or removal against the page as it is now, a
 //!   note the curator applies (a removal, applied at once); against an older version, a held
@@ -76,7 +76,7 @@ pub fn is_endpoint(e: &str) -> bool {
 
 /// How this Xenolith's own endpoint is set up: config.json's `sync`. With no relays and no mDNS
 /// (the defaults), it's reached only at the addresses its peers were given: no relay of anyone's,
-/// and no id announced on the LAN (review revision 19).
+/// and no id announced on the LAN.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
     /// `ip:port` to bind; None: every IPv4 interface on DEFAULT_PORT.
@@ -460,9 +460,9 @@ impl Outbox {
 // ---------------------------------------------------------------- what a member holds
 
 /// The curator's entries a member took, kept so it can serve them to another member while the
-/// curator is away (review revision 14): `<state>/sync/held/<spc>.jsonl`, one entry a line, each
-/// signed by the curator that wrote it. Only the curator's kinds are kept here, never a note
-/// (revision 12); their texts stay in the blobs, where a forget drops them.
+/// curator is away: `<state>/sync/held/<spc>.jsonl`, one entry a line, each
+/// signed by the curator that wrote it. Only the curator's kinds are kept here, never a note.
+/// Their texts stay in the blobs, where a forget drops them.
 pub struct Relay {
     file: PathBuf,
     entries: BTreeMap<(String, Pos), FeedEntry>,
@@ -849,9 +849,9 @@ impl Taken {
 /// pushed entry: `who` is the member as the log and held changes name it (`key:xns1_…`), `level`
 /// its level by the space's chain, `id` the entry's id (what makes a second copy a duplicate), and
 /// `text` the text the body names. Its source is never the person's (`agent`): a standalone peer's
-/// note can't speak as the owner here (review revision 35).
+/// note can't speak as the owner here.
 /// `person` is the machine (its id in the network) a note from a Xenolith bound to the person's
-/// own device came from (review revision 35): such a note keeps the `user` source it says, stamped
+/// own device came from: such a note keeps the `user` source it says, stamped
 /// `person@<machine>`; any other peer's is `agent`.
 #[allow(clippy::too_many_arguments)]
 pub fn take(dir: &Path, kind: Kind, body: &Value, text: &str, who: &str, level: Level, id: &str, person: Option<&str>) -> Taken {
@@ -1122,7 +1122,7 @@ mod tests {
             assert!(fs::read_to_string(dir.join("inbox").join(format!("{id}.md"))).unwrap().contains("source: external"));
         }
         // From a Xenolith bound to the person's own device on another machine: the person's, named
-        // by that machine (review revision 35).
+        // by that machine.
         let Taken::Note(id) = take(&dir, Kind::CtxNote, &note, "Logical replication.", who, Level::Append, "e9", Some("laptop")) else { panic!() };
         let text = fs::read_to_string(dir.join("inbox").join(format!("{id}.md"))).unwrap();
         assert!(text.contains("source: user") && text.contains("person@laptop"), "{text}");

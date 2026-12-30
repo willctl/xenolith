@@ -20,15 +20,15 @@ xenolith-core = { path = "crates/core" }
 xenolith-mcp = { path = "crates/mcp" }
 xenolith-net = { path = "crates/net" }
 # Keep these seven dependencies at the same revision.
-xenolib-id = { git = "https://github.com/willctl/xenolib.git", rev = "b0873469836f9ef17032e5c730e9d1a7c9a2138e" }
-xenolib-log = { git = "https://github.com/willctl/xenolib.git", rev = "b0873469836f9ef17032e5c730e9d1a7c9a2138e" }
-xenolib-authz = { git = "https://github.com/willctl/xenolib.git", rev = "b0873469836f9ef17032e5c730e9d1a7c9a2138e" }
-xenolib-net = { git = "https://github.com/willctl/xenolib.git", rev = "b0873469836f9ef17032e5c730e9d1a7c9a2138e" }
-xenolib-harness = { git = "https://github.com/willctl/xenolib.git", rev = "b0873469836f9ef17032e5c730e9d1a7c9a2138e" }
+xenolib-id = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f" }
+xenolib-log = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f" }
+xenolib-authz = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f" }
+xenolib-net = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f" }
+xenolib-harness = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f" }
 # Two of the base crates they bring, taken directly: private files (without fetch() and tokio, which
 # only xenolib-net turns on) and the data model's ids.
-xenolib-os = { git = "https://github.com/willctl/xenolib.git", rev = "b0873469836f9ef17032e5c730e9d1a7c9a2138e", default-features = false }
-xenolib-model = { git = "https://github.com/willctl/xenolib.git", rev = "b0873469836f9ef17032e5c730e9d1a7c9a2138e" }
+xenolib-os = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f", default-features = false }
+xenolib-model = { git = "https://github.com/willctl/xenolib.git", rev = "7021800758b949261a1665aa632b6b867b45827f" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode"] }

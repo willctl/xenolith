@@ -234,8 +234,10 @@ describe('tokens over HTTP', { timeout: 60_000 }, () => {
       assert.ok(!fs.readFileSync(registry,'utf8').includes(raw));
       const tab=await api('/api/connect',{},{code:cli(env,'pair').out.trim()});
       const unused=cli(env,'pair').out.trim();
-      const before=(await api('/api/status',browser)).json.browserExpiresAt;
-      assert.ok(Date.parse(before)>Date.now()+13*86400000);
+      const status=await api('/api/status',browser);
+      assert.equal(status.status,200);
+      const before=status.json.browserExpiresAt;
+      assert.ok(Date.parse(before)>Date.now()+13*86400000,`expected a two-week browser session, got ${before}`);
       await restart();
       assert.equal((await api('/api/status',browser)).json.browserExpiresAt,before);
       assert.equal((await api('/api/pages',browser)).status,200);
