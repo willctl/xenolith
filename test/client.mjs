@@ -145,6 +145,7 @@ exit 0
     assert.ok(!ask('claude-ai', tool('context_search', { query: 'x' }))[1].result.isError);
     const r = run(['install', '--sandbox', sb]);
     assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.doesNotMatch(r.stdout, /no Claude desktop config folder/, 'Claude desktop is on the Windows side alone');
     const entry = { command: 'wsl.exe', args: ['-d', 'Test', '--exec', program, 'serve'] };
     assert.deepEqual(json(desktop).mcpServers.xenolith, entry);
     // Windows' own path to wsl.exe is the same client: nothing to do while Claude desktop runs.

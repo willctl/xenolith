@@ -772,7 +772,7 @@ impl Ready {
             res.note("Claude Code plugin", "manual", "claude CLI not found");
         }
         let desktop = p.claude_desktop_configs();
-        if desktop.is_empty() && self.desktop {
+        if desktop.is_empty() && self.desktop && (p.windows.is_some() || !cfg!(target_os = "linux")) {
             res.note("Claude desktop MCP", "manual", "no Claude desktop config folder found");
         }
         let known: Vec<String> = state["claudeDesktopConfigs"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
