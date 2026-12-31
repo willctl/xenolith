@@ -280,6 +280,8 @@ pub const PLUGIN_FILES: [(&str, &str); 5] = [
     ("skills/xenolith/SKILL.md", include_str!("../../../../../plugin/skills/xenolith/SKILL.md")),
 ];
 
+pub const PROJECT_HOOKS: &str = include_str!("../../../../../integrations/claude-projects/plugin/hooks/hooks.json");
+
 pub const POINTER: &str = include_str!("../../../../../protocol/POINTER.md");
 
 /// Plugin metadata has its own release cadence. Replacing the runtime at the
@@ -305,7 +307,9 @@ fn bind_commands(manifest: &mut Value, hook: &str) {
 /// is exactly the source tree with nothing left unrendered, then swaps it in (so copying into an
 /// existing folder can never nest .claude-plugin/.claude-plugin). `mcp_server` replaces the stdio
 /// template in .mcp.json.
-pub fn render_plugin(dest: &Path, hook: &str, mcp_server: &Value, direct: bool) -> Result<Vec<String>> {
+///
+/// `mcp_hooks`: Claude Code's hook is the one that checks callers over the plugin's own MCP connection.
+pub fn render_plugin(dest: &Path, hook: &str, mcp_server: &Value, direct: bool, mcp_hooks: bool) -> Result<Vec<String>> {
     let staging = PathBuf::from(format!("{}.staging-{}", dest.display(), std::process::id()));
     let _ = std::fs::remove_dir_all(&staging);
     let err = |e: std::io::Error| InstallError(format!("cannot render the plugin into {}: {e}", fwd(&staging)));
@@ -313,6 +317,8 @@ pub fn render_plugin(dest: &Path, hook: &str, mcp_server: &Value, direct: bool) 
         let text = text.replace("\r\n", "\n");
         let out = if rel == ".mcp.json" {
             to_json(&json!({ "mcpServers": { SERVER: mcp_server } }))
+        } else if rel == "hooks/hooks.json" && mcp_hooks {
+            PROJECT_HOOKS.replace("\r\n", "\n")
         } else if rel.ends_with(".json") {
             let mut v: Value = serde_json::from_str(&text).map_err(|e| InstallError(format!("plugin template {rel}: {e}")))?;
             if rel == "hooks/hooks.json" {
@@ -472,9 +478,9 @@ mod tests {
         let dest = dir.join("plugins").join("xenolith");
         let hook = "xenolith hook";
         let server = json!({ "command": "C:/x/xenolith.exe", "args": ["serve"] });
-        let a = render_plugin(&dest, hook, &server, false).unwrap();
+        let a = render_plugin(&dest, hook, &server, false, false).unwrap();
         let h1 = tree_hash(&dest);
-        render_plugin(&dest, hook, &server, false).unwrap();
+        render_plugin(&dest, hook, &server, false, false).unwrap();
         assert_eq!(tree_hash(&dest), h1, "same tree twice");
         assert_eq!(walk(&dest), a);
         let mcp: Value = serde_json::from_str(&std::fs::read_to_string(dest.join(".mcp.json")).unwrap()).unwrap();

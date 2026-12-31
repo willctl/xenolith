@@ -48,6 +48,9 @@ the install or `xenolith pair` for a one-time browser code.
 | `--port N` | Choose the local HTTP port. |
 | `--https`, `--listen`, `--cert`, `--key` | [Serve browsers and apps directly over HTTPS](clients.md#host-without-a-proxy). Supply all four together. |
 | `--no-https` | Remove the optional HTTPS listener. |
+| `--client <https-url>` | [Use the library on another computer](clients.md#install-a-client) and make none here. `--pair` asks for a new code. |
+| `--windows-apps` | In WSL with `--client`, [connect the Windows apps too](clients.md#windows-apps-with-a-client-in-wsl). |
+| `--server` | [Host a library](clients.md#run-a-server-for-other-computers) without the tray or local apps. `--keep-service` leaves your own systemd units alone. |
 | `--no-approve` | Skip automatic tool approval in the supported apps. Unattended calls can fail without permission. |
 | `--approve` | Restore automatic approval after opting out. |
 

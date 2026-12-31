@@ -7,7 +7,8 @@
 //!   xenolith serve --read-only         stdio with context_search and context_read only, writing nothing
 //!   xenolith serve --init              create the wiki skeleton, print {"ok":true,...}, exit
 //!   xenolith hook [stop]               the SessionStart hook (with "stop": the opt-in Stop hook)
-//!   xenolith install | uninstall       set Xenolith up for the apps on this computer, or take it out (see install/)
+//!   xenolith install | uninstall       set Xenolith up for the apps on this computer, or take it out (see install/):
+//!                                       with its own library, as a --client of another computer's, or as a --server
 //!   xenolith forget "<text>" [--yes]   find every copy of a text in the wiki and logs; --yes redacts them
 //!   xenolith spaces | grant | revoke | access   spaces and who may use them (see access_cli.rs)
 //!   xenolith note "<title>" [...]       a note from you to the curator (through the service, as yours)
@@ -57,7 +58,7 @@ fn set_if_unset(k: &str, v: &str) {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: xenolith serve [--read-only | --init] | xenolith hook | xenolith pair | xenolith remote connect <https-url> | xenolith remote configure <https-url> | xenolith remote serve [--claude-hooks] | xenolith remote hook | xenolith forget \"<text>\" [--ignore-case] [--yes] | xenolith embeddings status|sync | xenolith models [set curator|ask <model> [--effort <level>] | reset curator|ask | check] | xenolith sign-in claude|codex | xenolith root [follow [<space>] | here] [--json] | xenolith spaces [add <space> | bind <space> [--project prj_…] [--run]] | xenolith grant <subject> <scope> | xenolith revoke <subject> [<scope>] | xenolith access | xenolith token create|revoke ... | xenolith audit [verify | tail] | xenolith held [...] | xenolith note \"<title>\" [--body <text>] | xenolith status [--port N] [--json] | xenolith update [--check] [--json] | xenolith upgrade [--run | --undo] [--json] | xenolith doctor [--json] | xenolith sync [status | grant] | xenolith invite <space>... [--level read|append|write] | xenolith join <invite> [--at <ip:port>]... | xenolith --version\n(the HTTP service, the curator and the Windows service: xenolith-service)"
+        "usage: xenolith serve [--read-only | --init] | xenolith hook | xenolith pair | xenolith install [--client <https-url> [--windows-apps] [--pair] | --server [--keep-service]] | xenolith uninstall | xenolith remote connect <https-url> [--app] | xenolith remote configure <https-url> | xenolith remote serve [--claude-hooks] | xenolith remote hook | xenolith forget \"<text>\" [--ignore-case] [--yes] | xenolith embeddings status|sync | xenolith models [set curator|ask <model> [--effort <level>] | reset curator|ask | check] | xenolith sign-in claude|codex | xenolith root [follow [<space>] | here] [--json] | xenolith spaces [add <space> | bind <space> [--project prj_…] [--run]] | xenolith grant <subject> <scope> | xenolith revoke <subject> [<scope>] | xenolith access | xenolith token create|revoke ... | xenolith audit [verify | tail] | xenolith held [...] | xenolith note \"<title>\" [--body <text>] | xenolith status [--port N] [--json] | xenolith update [--check] [--json] | xenolith upgrade [--run | --undo] [--json] | xenolith doctor [--json] | xenolith sync [status | grant] | xenolith invite <space>... [--level read|append|write] | xenolith join <invite> [--at <ip:port>]... | xenolith --version\n(the HTTP service, the curator and the Windows service: xenolith-service)"
     );
     std::process::exit(2)
 }
@@ -93,6 +94,18 @@ fn main() {
             if !["--read-only", "--init"].contains(&a.as_str()) {
                 eprintln!("xenolith serve: unknown argument {a}");
                 usage();
+            }
+        }
+    }
+    // A client has no library here, and none of these may make one.
+    if let Some(server) = install::client::server() {
+        match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+            ["serve"] | ["hook"] => remote::run(&args),
+            ["hook" | "remote" | "install" | "uninstall" | "update" | "doctor", ..] => {}
+            [] => usage(),
+            [cmd, ..] => {
+                eprintln!("xenolith {cmd}: this computer is a client of {server}. Run it on that server. `xenolith doctor` checks this client.");
+                std::process::exit(2)
             }
         }
     }

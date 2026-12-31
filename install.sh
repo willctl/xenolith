@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs the newest Xenolith release on macOS or Linux, or updates the one that is there. It asks
 # nothing and builds nothing. Options go to `xenolith install` (--wiki-dir <path>, --port N,
-# --no-approve):
+# --no-approve, --client <https-url>):
 #
 #   curl -fsSL https://raw.githubusercontent.com/willctl/xenolith/main/install.sh | sh
 #   curl -fsSL https://raw.githubusercontent.com/willctl/xenolith/main/install.sh | sh -s -- --no-approve
@@ -59,6 +59,10 @@ main() {
   [ -n "$want" ] && [ "${got%% *}" = "$want" ] || fail "$name is not what the release's SHA256SUMS says: nothing was installed"
   tar -xf "$tmp/$name" -C "$tmp"
   cd "$tmp/xenolith-$version-$target"
+  # Pairing a client reads its one-time code from the terminal.
+  case " $* " in
+    *' --client '*) if (: </dev/tty) 2>/dev/null; then ./xenolith install "$@" </dev/tty; return; fi ;;
+  esac
   ./xenolith install "$@" </dev/null
 }
 

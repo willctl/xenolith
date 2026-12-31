@@ -3,15 +3,23 @@
 //! existing config file is backed up once as <file>.bak-xenolith and merged, never replaced.
 //!
 //!   xenolith install [--wiki-dir <path>] [--port N] [--no-approve | --approve] [--from <dir>] [--sandbox <dir>]
+//!   xenolith install --client <https-url> [--windows-apps | --no-windows-apps] [--pair]   see client.rs
+//!   xenolith install --server [--keep-service] [...]
 //!   xenolith uninstall [--sandbox <dir>]
 //!   xenolith install-service [--user-sid S-1-...] [--log <file>]   (Windows, elevated; install runs it)
 //!   xenolith uninstall-service                                    (Windows, elevated)
+//!
+//! --server: a library for other computers. No tray and no app connections. --keep-service: you start
+//! xenolith-service yourself (your own systemd unit); the installer replaces the programs, never your
+//! units. A server whose new version isn't healthy gets the old one back. An install remembers what it
+//! is, so `xenolith update` needs no flags.
 //!
 //! --from: the folder with xenolith, xenolith-service, xenolith-tray, ui/ and icons/ (default: next to this program;
 //! in the repository, rust/target/release with dist/ built). --sandbox: a fake home for tests: files
 //! and configs only, no service, no sign-in entries, no app CLIs.
 
 pub(crate) mod apps;
+pub(crate) mod client;
 pub(crate) mod files;
 #[cfg(any(target_os = "linux", windows))]
 mod launcher;
@@ -23,6 +31,8 @@ mod posix_app;
 pub(crate) mod sys;
 #[cfg(windows)]
 pub(crate) mod windows;
+#[cfg(target_os = "linux")]
+mod wsl;
 
 use files::{
     CLAUDE_ALLOW, POINTER, SERVER, backup_once, claude_allow_remove, claude_allow_set, codex_hooks_remove, edit_file, plugin_version, read_json, read_text, remove_block, render_plugin, to_json,
@@ -32,7 +42,7 @@ use places::{EXE, Places, fwd};
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use sys::{claude_desktop_running, run, run_in, which};
+use sys::{claude_desktop_running, run_in, which};
 use xenolith_core::agents;
 
 #[derive(Debug)]
@@ -54,7 +64,8 @@ const CLAUDE_PLUGIN_ID: &str = "xenolith@xenolith-local";
 const DEFAULT_PORT: u16 = 47850;
 const AUTHOR: &str = "willctl";
 
-struct Opts {
+#[derive(Default)]
+pub(crate) struct Opts {
     https: Option<Value>,
     wiki_dir: Option<PathBuf>,
     port: Option<u16>,
@@ -62,6 +73,11 @@ struct Opts {
     approve: bool,
     from: Option<PathBuf>,
     sandbox: Option<PathBuf>,
+    server: bool,
+    keep_service: bool,
+    client: Option<String>,
+    pair: bool,
+    windows_apps: Option<bool>,
 }
 
 /// The environment the installer computes locations from: the real one, or a fake home (--sandbox).
@@ -203,6 +219,9 @@ fn sha12(file: &Path) -> String {
 }
 
 fn hook_command(p: &Places) -> String {
+    if p.windows.is_some() {
+        return format!("{} hook", p.launch().join(" "));
+    }
     #[cfg(windows)]
     let t = windows::shell_token(&p.agent);
     #[cfg(unix)]
@@ -260,7 +279,16 @@ pub fn main(cmd: &str, args: &[String]) -> ! {
         approve: has("--approve"),
         from: opt("--from").map(PathBuf::from),
         sandbox: opt("--sandbox").map(PathBuf::from),
+        server: has("--server"),
+        keep_service: has("--keep-service"),
+        client: has("--client").then(|| opt("--client").unwrap_or_default()),
+        pair: has("--pair"),
+        windows_apps: if has("--no-windows-apps") { Some(false) } else { has("--windows-apps").then_some(true) },
     };
+    if opts.client.is_some() && (opts.server || opts.https.is_some() || opts.wiki_dir.is_some() || opts.port.is_some()) {
+        eprintln!("--client connects this computer to another one's library: leave out --server, --https, --wiki-dir and --port.");
+        std::process::exit(2)
+    }
     let r = match cmd {
         "install" => install(&opts),
         "uninstall" => uninstall(&opts),
@@ -301,10 +329,11 @@ fn parse_object(text: &str, file: &Path) -> Result<Value, InstallError> {
 
 /// Whether Claude desktop is running (it would write its config back over an edit). In a --sandbox
 /// test, a claude-desktop-running file in the fake home stands for it.
-fn desktop_running(sandbox: Option<&Path>) -> bool {
-    match sandbox {
-        Some(s) => s.join("claude-desktop-running").exists(),
-        None => claude_desktop_running(),
+fn desktop_running(p: &Places, sandbox: Option<&Path>) -> bool {
+    match (sandbox, &p.windows) {
+        (Some(s), _) => s.join("claude-desktop-running").exists(),
+        (None, Some(w)) => w.desktop_running,
+        (None, None) => claude_desktop_running(),
     }
 }
 
@@ -316,12 +345,6 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     let mut problems: Vec<String> = vec![];
     let mut state = load_state(&p);
     let mut created = created_list(&state);
-    let mark_created = |f: &Path, created: &mut Vec<String>| {
-        let f = fwd(f);
-        if !created.contains(&f) {
-            created.push(f);
-        }
-    };
     println!("Xenolith installer v{}{}", xenolith_core::VERSION, if sandbox { " (sandbox)" } else { "" });
     #[cfg(windows)]
     if let Some(pkg) = windows::packaged().filter(|_| !sandbox) {
@@ -329,10 +352,28 @@ fn install(o: &Opts) -> Result<(), InstallError> {
             "This terminal runs inside the app package {pkg}. Windows redirects what it writes to AppData into that app's private storage, where the service, the tray at sign-in and the other apps cannot see it. Nothing was changed.\nRun it from a normal terminal instead: press Win+R, type cmd, press Enter, then run this again."
         )));
     }
-    let personal = apps::personal_market(&p)?;
-    let codex_id = format!("{PLUGIN}@{}", personal.as_deref().unwrap_or(CLAUDE_MARKET));
-    let direct = apps::preflight(&p, &codex_id)?;
+    if o.client.is_some() || (state["mode"] == client::MODE && !o.server) {
+        return client::install(o, p, &child_env, state);
+    }
+    let server = o.server || state["mode"] == "server";
+    let keep = server && (o.keep_service || state["keepService"] == true);
+    if o.keep_service && !(server && cfg!(target_os = "linux")) {
+        return Err(InstallError("--keep-service goes with --server, on Linux.".into()));
+    }
+    if state["mode"] == client::MODE {
+        return Err(InstallError("This computer is a client of another Xenolith. Run `xenolith uninstall` first to give it a library of its own.".into()));
+    }
+    let ready = if server { None } else { Some(Ready::new(&p)?) };
     let pay = payload(o.from.as_deref())?;
+    let prev = read_json(&p.config)?;
+    let port = o.port.or_else(|| prev.as_ref().and_then(|v| v["httpPort"].as_u64()).and_then(|x| u16::try_from(x).ok())).unwrap_or(DEFAULT_PORT);
+    #[cfg(target_os = "linux")]
+    if !sandbox && !keep && !posix::has_server_unit(&p) && sys::health(port).is_some_and(|h| h["name"] == "xenolith") {
+        return Err(InstallError(format!(
+            "Something else already runs a Xenolith server on port {port}, and installing would start a second one. Nothing was changed. If you start it yourself, for example from your own systemd unit, use: xenolith install --server --keep-service"
+        )));
+    }
+    let mut before = if server && !sandbox { Previous::keep(&p, port, prev.as_ref().is_none_or(|v| v["writeMode"] != "direct"), keep)? } else { None };
 
     step("1", "Programs and the window's files");
     info(&format!("{}: {}", fwd(&p.agent), replace_file(&pay.agent, &p.agent)?));
@@ -341,13 +382,11 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     info(&format!("window files -> {} ({n} files)", fwd(&p.runtime.join("ui"))));
 
     step("2", "config.json and the wiki");
-    let prev = read_json(&p.config)?;
     let prev_s = |k: &str| prev.as_ref().and_then(|v| v[k].as_str()).map(String::from);
     let wiki_dir = o.wiki_dir.clone().map(|d| std::path::absolute(&d).unwrap_or(d)).or_else(|| prev_s("wikiDir").map(PathBuf::from)).unwrap_or_else(|| p.default_wiki.clone());
     if let Some(old) = prev_s("wikiDir").filter(|old| Path::new(old) != wiki_dir) {
         warn(&format!("wiki folder changed from {old} (old folder left untouched)"));
     }
-    let port = o.port.or_else(|| prev.as_ref().and_then(|v| v["httpPort"].as_u64()).and_then(|x| u16::try_from(x).ok())).unwrap_or(DEFAULT_PORT);
     let prev_cur = prev.as_ref().map(|v| v["curator"].clone()).filter(Value::is_object).unwrap_or_else(|| json!({}));
     let codex_home = prev_cur["codexHome"].as_str().map(PathBuf::from).unwrap_or_else(|| p.curator_codex_home.clone());
     let curator = curator_config(prev.as_ref().unwrap_or(&Value::Null), &codex_home, |n| (!sandbox).then(|| which(n)).flatten().map(|c| fwd(&c)), |k| std::env::var(k).ok().filter(|v| !v.is_empty()));
@@ -399,8 +438,25 @@ fn install(o: &Opts) -> Result<(), InstallError> {
                 return Err(InstallError("The previous service did not stop. Check its listening addresses before continuing.".into()));
             }
         }
-        transport = service_step(&p, &wiki_dir, port, write_mode == "curated")?;
+        transport = service_step(&p, &wiki_dir, port, write_mode == "curated", keep)?;
     }
+    if server && !sandbox {
+        let why = if transport != "http" {
+            Some("the server is not healthy")
+        } else if write_mode == "curated" && !wait_for_curator(port) {
+            Some("the curator did not start on this version")
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            let back = before.as_mut().map(Previous::restore).unwrap_or_default();
+            return Err(InstallError(format!("{why}. See {}.{back}", fwd(&p.app.log_dir))));
+        }
+    }
+    if let Some(b) = &mut before {
+        b.settled = true;
+    }
+    drop(before);
     if !sandbox && o.https.as_ref().is_some_and(Value::is_null) && sys::get_json(port, "/status").is_some_and(|s| s["httpsUrl"].is_string()) {
         return Err(InstallError("The previous HTTPS listener is still running. Restart the service.".into()));
     }
@@ -443,204 +499,21 @@ fn install(o: &Opts) -> Result<(), InstallError> {
         }
     }
 
-    step("5", "Tray app and the Xenolith window");
-    info(&format!("{}: {}", fwd(&p.tray_exe), replace_file(&pay.tray, &p.tray_exe)?));
-    if cfg!(target_os = "macos") {
-        for line in posix_app::finish(&p.tray_dir, &pay.icons, sandbox)? {
-            info(&line);
-        }
+    if !server {
+        tray_app(&p, &pay, &wiki_dir, port, &write_mode, sandbox, &mut state, &mut res)?;
     }
-    if let Some(l) = &pay.loader {
-        replace_file(l, &p.tray_dir.join("WebView2Loader.dll"))?;
-    }
-    sync_dir(&pay.icons, &p.icons)?;
-    let n = |x: &Path| if cfg!(windows) { x.to_string_lossy().replace('/', "\\") } else { x.to_string_lossy().into_owned() };
-    let mut ini = vec![
-        "# Written by the xenolith installer. Read by xenolith-tray.".to_string(),
-        format!("serviceExe={}", n(&p.service)),
-        format!("wikiDir={}", n(&wiki_dir)),
-        format!("logDir={}", n(&p.app.log_dir)),
-        format!("icons={}", n(&p.icons)),
-        format!("webviewDir={}", n(&p.webview)),
-        format!("port={port}"),
-        format!("curator={}", if cfg!(windows) && write_mode == "curated" { 1 } else { 0 }),
-    ];
-    #[cfg(windows)]
-    ini.extend([format!("service={}", windows::SERVICE_NAME), format!("task={}", windows::TRAY_TASK), format!("taskXml={}", n(&p.task_xml)), format!("runValue={}", windows::TRAY_RUN_VALUE)]);
-    ini.push(String::new());
-    write_lf(&p.tray_ini, &ini.join("\n"))?;
-    if sandbox {
-        info("sandbox: the tray is not started or registered");
-    } else {
-        tray_step(&p, &mut state, &mut res)?;
-    }
-
-    step("6", "Plugin and local marketplaces");
-    let hook = hook_command(&p);
-    let version = plugin_version();
-    let server = json!({ "command": fwd(&p.agent), "args": ["serve"] });
-    let rendered = render_plugin(&p.rendered, &hook, &server, direct)?;
-    info(&format!("plugin -> {} ({} files, {})", fwd(&p.rendered), rendered.len(), "authenticated stdio"));
-    info(&format!("hook command: {hook}"));
-    let description = "Search project notes, save decisions and resume work across sessions.";
-    write_lf(
-        &p.market.join(".claude-plugin").join("marketplace.json"),
-        &to_json(&json!({
-            "name": CLAUDE_MARKET, "owner": { "name": AUTHOR }, "metadata": { "description": "Local marketplace for the Xenolith plugin" },
-            "plugins": [{ "name": PLUGIN, "source": "./plugins/xenolith", "description": description, "version": version, "author": { "name": AUTHOR } }],
-        })),
-    )?;
-    write_lf(
-        &p.market.join(".agents").join("plugins").join("marketplace.json"),
-        &to_json(&json!({
-            "name": CLAUDE_MARKET, "interface": { "displayName": "Xenolith (local)" },
-            "plugins": [{ "name": PLUGIN, "source": { "source": "local", "path": "./plugins/xenolith" }, "policy": { "installation": "INSTALLED_BY_DEFAULT", "authentication": "ON_INSTALL" }, "category": "Productivity" }],
-        })),
-    )?;
-    // In a --sandbox test, a program in the fake home's bin stands for the app's command.
-    let app = |name: &str| match &o.sandbox {
-        Some(s) => Some(s.join("bin").join(name)).filter(|f| f.is_file()),
-        None => which(name),
+    let hook = match &ready {
+        Some(ready) => ready.connect(&p, o, 6, &mut state, &mut created, &mut res, &mut problems)?,
+        None => hook_command(&p),
     };
-    // One app that can't be connected must not leave the others without their hooks, or this install
-    // without its self-test: each is tried, and what failed is said at the end.
-
-    let claude = app("claude");
-    if let Some(cl) = &claude {
-        for target in [&p.rendered, &p.market] {
-            let v = ask_app(cl, &["plugin", "validate", &target.to_string_lossy()]);
-            if !v.ok && !unanswered(&v) {
-                return Err(InstallError(format!("claude plugin validate {} failed:\n{}{}", fwd(target), v.stdout, v.stderr)));
-            }
-        }
-        info("claude plugin validate: plugin and marketplace OK");
-    }
-
-    step("7", "Codex plugin");
-    state["codexPluginId"] = json!(codex_id);
-    let codex = app("codex");
-    let mut connect_codex = |cx: &Path| -> Result<(), InstallError> {
-        backup_once(&p.codex_config)?;
-        if personal.is_none() {
-            let add = ask_app(cx, &["plugin", "marketplace", "add", &p.market.to_string_lossy()]);
-            if !add.ok {
-                return Err(InstallError(format!("Codex could not register the Xenolith marketplace: {}", add.last_line())));
-            }
-        }
-        let add = run(cx, &["plugin", "add", &codex_id]);
-        if !add.ok && !unanswered(&add) {
-            return Err(InstallError(format!("codex plugin add {codex_id} failed:\n{}{}", add.stdout, add.stderr)));
-        }
-        info(&format!("codex plugin add {codex_id}: {}", add.last_line()));
-        if unanswered(&add) {
-            warn("codex did not answer; install the plugin from the local marketplace if it is missing there.");
-            res.note("ChatGPT/Codex plugin", "check", format!("codex did not answer about {codex_id}"));
-        } else {
-            res.note("ChatGPT/Codex plugin", "ok", format!("{codex_id} installed"));
-        }
-        Ok(())
-    };
-    if let Some(cx) = &codex {
-        if let Err(InstallError(e)) = connect_codex(cx) {
-            warn(&e);
-            res.note("ChatGPT/Codex plugin", "FAILED", e.clone());
-            problems.push(e);
-        }
-    } else if !sandbox {
-        warn("codex CLI not found: install the plugin from the local marketplace.");
-        res.note("ChatGPT/Codex plugin", "manual", "codex CLI not found");
-    }
-
-    step("8", "Claude Code plugin and Claude desktop");
-    if let Some(cl) = &claude {
-        if let Err(InstallError(e)) = claude_plugin(cl, &p, &mut res) {
-            warn(&e);
-            res.note("Claude Code plugin", "FAILED", e.clone());
-            problems.push(e);
-        }
-    } else if !sandbox {
-        warn("claude CLI not found: skipped the Claude Code plugin.");
-        res.note("Claude Code plugin", "manual", "claude CLI not found");
-    }
-    let desktop = p.claude_desktop_configs();
-    if desktop.is_empty() {
-        res.note("Claude desktop MCP", "manual", "no Claude desktop config folder found");
-    }
-    let known: Vec<String> = state["claudeDesktopConfigs"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
-    // A running Claude desktop writes its own copy of the file back later, with the entry it started with.
-    let entry = json!({ "command": fwd(&p.agent), "args": ["serve"] });
-    let desktop_busy = !desktop.is_empty() && desktop_running(o.sandbox.as_deref());
-    if desktop_busy && desktop.iter().all(|cfg| read_json(cfg).ok().flatten().is_some_and(|c| c["mcpServers"][SERVER] == entry)) {
-        info("Claude desktop is running and its config already has this install's xenolith entry: left alone.");
-        res.note("Claude desktop MCP", "ok", "already registered (Claude desktop is running, so its config was left alone)");
-    } else if desktop_busy {
-        warn("Claude desktop is running: it keeps its config in memory and writes it back, so the xenolith entry was not added. Quit Claude desktop (its tray icon > Quit), then install again.");
-        res.note("Claude desktop MCP", "manual", "quit Claude desktop (tray icon > Quit), then install again");
-    }
-    for cfg in desktop.iter().filter(|_| !desktop_busy) {
-        if !cfg.exists() {
-            mark_created(cfg, &mut created);
-        }
-        let before = read_json(cfg).ok().flatten();
-        if known.contains(&fwd(cfg)) && before.as_ref().is_none_or(|b| b["mcpServers"][SERVER].is_null()) {
-            warn("Claude desktop removed the xenolith entry since the last install (\"Allow user-added MCP servers\" may be off for this account). Re-adding it anyway.");
-        }
-        edit_file(cfg, |text| {
-            let mut c: Value = match text {
-                Some(t) => parse_object(t, cfg)?,
-                None => json!({}),
-            };
-            if !c["mcpServers"].is_object() {
-                c["mcpServers"] = json!({});
-            }
-            c["mcpServers"][SERVER] = entry.clone();
-            Ok(Some(to_json(&c)))
-        })?;
-        info(&format!("registered {SERVER} in {}", fwd(cfg)));
-        res.note("Claude desktop MCP", "ok", fwd(cfg));
-    }
-    state["claudeDesktopConfigs"] = json!(desktop.iter().map(|d| fwd(d)).collect::<Vec<_>>());
-
-    step("9", "Session hooks");
-    // Preserve user instructions and refresh existing managed blocks only.
-    // New plugins supply the instructions themselves.
-    for file in [&p.codex_agents, &p.claude_md] {
-        edit_file(file, |t| Ok(remove_block(t).map(|_| upsert_block(t, POINTER))))?;
-    }
-    if direct {
-        info("Keeping the two Codex hooks in hooks.json at their existing positions.");
-    } else {
-        info("Session hooks are supplied by the plugins.");
-    }
-    if codex.is_some() && !apps::codex_has_approvals(&p, &codex_id, direct) {
-        res.note("Codex hooks", "click", "Review SessionStart and Stop with /hooks in Codex.");
-    }
-
-    step("10", "Tool approval: ChatGPT/Codex and Claude Code");
-    // --no-approve is kept, so an update doesn't turn the asking off again; --approve ends it.
-    let no_approve = o.no_approve || (state["noApprove"] == true && !o.approve);
-    state["noApprove"] = json!(no_approve);
-    if no_approve {
-        let a = edit_file(&p.codex_config, |t| toml_remove_approval(t, &codex_id))?;
-        info(if a { "removed ChatGPT/Codex auto-approval" } else { "ChatGPT/Codex auto-approval not set (--no-approve)" });
-        let b = edit_file(&p.claude_settings, claude_allow_remove)?;
-        info(if b { "removed the Claude Code allow rules" } else { "Claude Code allow rules not set (--no-approve)" });
-    } else {
-        if codex.is_some() || o.approve {
-            let a = edit_file(&p.codex_config, |t| toml_set_approval(t, &codex_id))?;
-            info(&format!("{}: [plugins.\"{codex_id}\".mcp_servers.{SERVER}] default_tools_approval_mode = \"approve\" ({})", fwd(&p.codex_config), if a { "written" } else { "already set" }));
-        }
-        if claude.is_some() || o.approve {
-            let b = edit_file(&p.claude_settings, claude_allow_set)?;
-            info(&format!("{}: permissions.allow has {} ({})", fwd(&p.claude_settings), CLAUDE_ALLOW.join(", "), if b { "written" } else { "already set" }));
-        }
-    }
     step("11", "Optional instructions for apps without hooks");
     write_lf(&p.paste, &format!("{}\n", POINTER.trim()))?;
     step("12", "Self-test of the installed server and hook");
     self_test(&p, &wiki_dir, port, transport, &hook, &child_env)?;
 
     state["version"] = json!(xenolith_core::VERSION);
+    state["mode"] = if server { json!("server") } else { Value::Null };
+    state["keepService"] = json!(keep);
     #[cfg(any(target_os = "linux", windows))]
     let available = match launcher::change(&p, &mut state, true, sandbox) {
         Ok(()) => true,
@@ -663,8 +536,12 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     println!("\n  Wiki:    {}", fwd(&wiki_dir));
     println!("  Runtime: {}", fwd(&p.runtime));
     println!("  Server:  {}", if transport == "http" { format!("service at {mcp_url}") } else { "launched by each app over stdio".into() });
-    println!("\n  Restart the Claude and ChatGPT desktop apps to load the plugin and server.");
-    println!("  For apps without hooks, optional instructions are in {}.", fwd(&p.paste));
+    if server {
+        println!("\n  Connect another computer: xenolith install --client <this server's https address>");
+    } else {
+        println!("\n  Restart the Claude and ChatGPT desktop apps to load the plugin and server.");
+        println!("  For apps without hooks, optional instructions are in {}.", fwd(&p.paste));
+    }
     if transport == "http" {
         println!("  Browser: http://127.0.0.1:{port}/ui/  (Settings → Connect a browser)");
         #[cfg(any(target_os = "linux", windows))]
@@ -685,9 +562,341 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     )))
 }
 
+/// What a server install replaces, until the new version is healthy: the programs, the window's files
+/// and config.json. An install that stops before then puts it back. The copy is gone either way.
+struct Previous<'a> {
+    dir: PathBuf,
+    p: &'a Places,
+    port: u16,
+    curated: bool,
+    keep: bool,
+    settled: bool,
+}
+
+impl Previous<'_> {
+    /// None on a first install.
+    fn keep(p: &Places, port: u16, curated: bool, keep: bool) -> Result<Option<Previous<'_>>, InstallError> {
+        if !p.service.is_file() || !p.config.is_file() {
+            return Ok(None);
+        }
+        let dir = p.runtime.join(".previous");
+        let _ = std::fs::remove_dir_all(&dir);
+        // Settled until the copy is whole: nothing has changed yet.
+        let mut kept = Previous { dir, p, port, curated, keep, settled: true };
+        for f in [&p.agent, &p.service] {
+            replace_file(f, &kept.dir.join(f.file_name().unwrap_or_default()))?;
+        }
+        sync_dir(&p.runtime.join("ui"), &kept.dir.join("ui"))?;
+        let text = std::fs::read(&p.config).map_err(|e| InstallError(e.to_string()))?;
+        xenolith_core::wiki::write_private(&kept.dir.join("config.json"), &String::from_utf8_lossy(&text), &[]).map_err(|e| InstallError(e.to_string()))?;
+        kept.settled = false;
+        Ok(Some(kept))
+    }
+
+    /// Puts it back and says how that went.
+    fn restore(&mut self) -> String {
+        self.settled = true;
+        let Previous { dir, p, port, curated, keep, .. } = &*self;
+        let (port, curated, keep) = (*port, *curated, *keep);
+        let put = || -> Result<(), InstallError> {
+            for f in [&p.agent, &p.service] {
+                replace_file(&dir.join(f.file_name().unwrap_or_default()), f)?;
+            }
+            sync_dir(&dir.join("ui"), &p.runtime.join("ui"))?;
+            write_lf(&p.config, &read_text(&dir.join("config.json"))?.unwrap_or_default())
+        };
+        let done = put().and_then(|()| restart_service(p, port, curated, keep));
+        let build = sha12(&p.service);
+        let back = sys::wait_for_health(port, |h| h["ok"] == true && h["build"] == build.as_str(), Duration::from_secs(45)).is_some_and(|h| h["build"] == build.as_str());
+        match done {
+            Ok(_) if back => " The previous version is back and healthy.".into(),
+            Ok(_) => " The previous version is back, but it isn't healthy either.".into(),
+            Err(InstallError(e)) => format!(" The previous version could not be put back: {e}"),
+        }
+    }
+}
+
+impl Drop for Previous<'_> {
+    fn drop(&mut self) {
+        if !self.settled {
+            println!("\n   {}", self.restore());
+        }
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Starts the service on the program that is there now.
+#[cfg(unix)]
+fn restart_service(p: &Places, port: u16, curated: bool, keep: bool) -> Result<Vec<String>, InstallError> {
+    if keep {
+        return Ok(posix::restart_own_curator(p).into_iter().collect());
+    }
+    posix::install_services(p, port, curated)
+}
+#[cfg(windows)]
+fn restart_service(_: &Places, _: u16, _: bool, _: bool) -> Result<Vec<String>, InstallError> {
+    let _ = windows::sc(&["start", windows::SERVICE_NAME]); // it watches its program, and stops on a new one
+    Ok(vec![])
+}
+
+/// Whether the curator reports this version. On Windows the tray runs it, so there is none to wait for.
+fn wait_for_curator(port: u16) -> bool {
+    cfg!(windows)
+        || (0..30).any(|_| {
+            let up = sys::get_json(port, "/status").is_some_and(|s| s["curator"]["version"] == xenolith_core::VERSION);
+            if !up {
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            up
+        })
+}
+
+/// One set of apps to connect: this computer's, or the Windows ones of a client in WSL. Made before
+/// anything is changed, so a conflict in an app's settings stops the install early.
+struct Ready {
+    codex_id: String,
+    /// Codex keeps its hooks in hooks.json, where the person approved them.
+    direct: bool,
+    /// Codex reads the plugin from the person's own marketplace file.
+    personal: bool,
+    /// Whether Claude desktop gets an entry.
+    desktop: bool,
+}
+
+impl Ready {
+    fn new(p: &Places) -> Result<Ready, InstallError> {
+        let personal = apps::personal_market(p)?;
+        let codex_id = format!("{PLUGIN}@{}", personal.as_deref().unwrap_or(CLAUDE_MARKET));
+        let direct = apps::preflight(p, &codex_id)?;
+        Ok(Ready { codex_id, direct, personal: personal.is_some(), desktop: true })
+    }
+
+    /// Renders the plugin and connects each app found, in five steps from `first`. Returns the hook command.
+    #[allow(clippy::too_many_arguments)]
+    fn connect(&self, p: &Places, o: &Opts, first: u8, state: &mut Value, created: &mut Vec<String>, res: &mut Results, problems: &mut Vec<String>) -> Result<String, InstallError> {
+        let (codex_id, direct, sandbox) = (&self.codex_id, self.direct, o.sandbox.is_some());
+        step(&first.to_string(), "Plugin and local marketplaces");
+        let hook = hook_command(p);
+        let version = plugin_version();
+        let server = p.server_entry();
+        let rendered = render_plugin(&p.rendered, &hook, &server, direct, p.mcp_hooks)?;
+        info(&format!("plugin -> {} ({} files, {})", fwd(&p.rendered), rendered.len(), "authenticated stdio"));
+        info(&format!("hook command: {hook}"));
+        let description = "Search project notes, save decisions and resume work across sessions.";
+        write_lf(
+            &p.market.join(".claude-plugin").join("marketplace.json"),
+            &to_json(&json!({
+                "name": CLAUDE_MARKET, "owner": { "name": AUTHOR }, "metadata": { "description": "Local marketplace for the Xenolith plugin" },
+                "plugins": [{ "name": PLUGIN, "source": "./plugins/xenolith", "description": description, "version": version, "author": { "name": AUTHOR } }],
+            })),
+        )?;
+        write_lf(
+            &p.market.join(".agents").join("plugins").join("marketplace.json"),
+            &to_json(&json!({
+                "name": CLAUDE_MARKET, "interface": { "displayName": "Xenolith (local)" },
+                "plugins": [{ "name": PLUGIN, "source": { "source": "local", "path": "./plugins/xenolith" }, "policy": { "installation": "INSTALLED_BY_DEFAULT", "authentication": "ON_INSTALL" }, "category": "Productivity" }],
+            })),
+        )?;
+        // In a --sandbox test, a program in the fake home's bin stands for the app's command.
+        let app = |name: &str| match &o.sandbox {
+            Some(s) => Some(if p.windows.is_some() { p.home.join("bin").join(format!("{name}.exe")) } else { s.join("bin").join(name) }).filter(|f| f.is_file()),
+            None => match &p.windows {
+                Some(w) => {
+                    if name == "claude" {
+                        w.claude.clone()
+                    } else {
+                        w.codex.clone()
+                    }
+                }
+                None => which(name),
+            },
+        };
+        // One app that can't be connected must not leave the others without their hooks, or this install
+        // without its self-test: each is tried, and what failed is said at the end.
+
+        let claude = app("claude");
+        if let Some(cl) = &claude {
+            for target in [&p.rendered, &p.market] {
+                let v = ask_app(p, cl, &["plugin", "validate", &p.native(target)]);
+                if !v.ok && !unanswered(&v) {
+                    return Err(InstallError(format!("claude plugin validate {} failed:\n{}{}", fwd(target), v.stdout, v.stderr)));
+                }
+            }
+            info("claude plugin validate: plugin and marketplace OK");
+        }
+
+        step(&(first + 1).to_string(), "Codex plugin");
+        state["codexPluginId"] = json!(codex_id);
+        let codex = app("codex");
+        let mut connect_codex = |cx: &Path| -> Result<(), InstallError> {
+            backup_once(&p.codex_config)?;
+            if !self.personal {
+                let add = ask_app(p, cx, &["plugin", "marketplace", "add", &p.native(&p.market)]);
+                if !add.ok {
+                    return Err(InstallError(format!("Codex could not register the Xenolith marketplace: {}", add.last_line())));
+                }
+            }
+            let add = app_run(p, cx, &["plugin", "add", codex_id]);
+            if !add.ok && !unanswered(&add) {
+                return Err(InstallError(format!("codex plugin add {codex_id} failed:\n{}{}", add.stdout, add.stderr)));
+            }
+            info(&format!("codex plugin add {codex_id}: {}", add.last_line()));
+            if unanswered(&add) {
+                warn("codex did not answer; install the plugin from the local marketplace if it is missing there.");
+                res.note("ChatGPT/Codex plugin", "check", format!("codex did not answer about {codex_id}"));
+            } else {
+                res.note("ChatGPT/Codex plugin", "ok", format!("{codex_id} installed"));
+            }
+            Ok(())
+        };
+        if let Some(cx) = &codex {
+            if let Err(InstallError(e)) = connect_codex(cx) {
+                warn(&e);
+                res.note("ChatGPT/Codex plugin", "FAILED", e.clone());
+                problems.push(e);
+            }
+        } else if !sandbox {
+            warn("codex CLI not found: install the plugin from the local marketplace.");
+            res.note("ChatGPT/Codex plugin", "manual", "codex CLI not found");
+        }
+
+        step(&(first + 2).to_string(), "Claude Code plugin and Claude desktop");
+        if let Some(cl) = &claude {
+            if let Err(InstallError(e)) = claude_plugin(cl, p, res) {
+                warn(&e);
+                res.note("Claude Code plugin", "FAILED", e.clone());
+                problems.push(e);
+            }
+        } else if !sandbox {
+            warn("claude CLI not found: skipped the Claude Code plugin.");
+            res.note("Claude Code plugin", "manual", "claude CLI not found");
+        }
+        let desktop = p.claude_desktop_configs();
+        if desktop.is_empty() && self.desktop {
+            res.note("Claude desktop MCP", "manual", "no Claude desktop config folder found");
+        }
+        let known: Vec<String> = state["claudeDesktopConfigs"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+        // A running Claude desktop writes its own copy of the file back later, with the entry it started with.
+        let entry = p.server_entry();
+        // A client whose pairing is only for Claude Code and Codex has nothing for this app yet.
+        let desktop = if self.desktop { desktop } else { vec![] };
+        let desktop_busy = !desktop.is_empty() && desktop_running(p, o.sandbox.as_deref());
+        if desktop_busy && desktop.iter().all(|cfg| read_json(cfg).ok().flatten().is_some_and(|c| p.is_server_entry(&c["mcpServers"][SERVER]))) {
+            info("Claude desktop is running and its config already has this install's xenolith entry: left alone.");
+            res.note("Claude desktop MCP", "ok", "already registered (Claude desktop is running, so its config was left alone)");
+        } else if desktop_busy {
+            warn("Claude desktop is running: it keeps its config in memory and writes it back, so the xenolith entry was not added. Quit Claude desktop (its tray icon > Quit), then install again.");
+            res.note("Claude desktop MCP", "manual", "quit Claude desktop (tray icon > Quit), then install again");
+        }
+        for cfg in desktop.iter().filter(|_| !desktop_busy) {
+            if !cfg.exists() {
+                let f = fwd(cfg);
+                if !created.contains(&f) {
+                    created.push(f);
+                }
+            }
+            let before = read_json(cfg).ok().flatten();
+            if known.contains(&fwd(cfg)) && before.as_ref().is_none_or(|b| b["mcpServers"][SERVER].is_null()) {
+                warn("Claude desktop removed the xenolith entry since the last install (\"Allow user-added MCP servers\" may be off for this account). Re-adding it anyway.");
+            }
+            edit_file(cfg, |text| {
+                let mut c: Value = match text {
+                    Some(t) => parse_object(t, cfg)?,
+                    None => json!({}),
+                };
+                if !c["mcpServers"].is_object() {
+                    c["mcpServers"] = json!({});
+                }
+                c["mcpServers"][SERVER] = entry.clone();
+                Ok(Some(to_json(&c)))
+            })?;
+            info(&format!("registered {SERVER} in {}", fwd(cfg)));
+            res.note("Claude desktop MCP", "ok", fwd(cfg));
+        }
+        state["claudeDesktopConfigs"] = json!(desktop.iter().map(|d| fwd(d)).collect::<Vec<_>>());
+
+        step(&(first + 3).to_string(), "Session hooks");
+        // Preserve user instructions and refresh existing managed blocks only.
+        // New plugins supply the instructions themselves.
+        for file in [&p.codex_agents, &p.claude_md] {
+            edit_file(file, |t| Ok(remove_block(t).map(|_| upsert_block(t, POINTER))))?;
+        }
+        if direct {
+            info("Keeping the two Codex hooks in hooks.json at their existing positions.");
+        } else {
+            info("Session hooks are supplied by the plugins.");
+        }
+        if codex.is_some() && !apps::codex_has_approvals(p, codex_id, direct) {
+            res.note("Codex hooks", "click", "Review SessionStart and Stop with /hooks in Codex.");
+        }
+
+        step(&(first + 4).to_string(), "Tool approval: ChatGPT/Codex and Claude Code");
+        // --no-approve is kept, so an update doesn't turn the asking off again; --approve ends it.
+        let no_approve = o.no_approve || (state["noApprove"] == true && !o.approve);
+        state["noApprove"] = json!(no_approve);
+        if no_approve {
+            let a = edit_file(&p.codex_config, |t| toml_remove_approval(t, codex_id))?;
+            info(if a { "removed ChatGPT/Codex auto-approval" } else { "ChatGPT/Codex auto-approval not set (--no-approve)" });
+            let b = edit_file(&p.claude_settings, claude_allow_remove)?;
+            info(if b { "removed the Claude Code allow rules" } else { "Claude Code allow rules not set (--no-approve)" });
+        } else {
+            if codex.is_some() || o.approve {
+                let a = edit_file(&p.codex_config, |t| toml_set_approval(t, codex_id))?;
+                info(&format!("{}: [plugins.\"{codex_id}\".mcp_servers.{SERVER}] default_tools_approval_mode = \"approve\" ({})", fwd(&p.codex_config), if a { "written" } else { "already set" }));
+            }
+            if claude.is_some() || o.approve {
+                let b = edit_file(&p.claude_settings, claude_allow_set)?;
+                info(&format!("{}: permissions.allow has {} ({})", fwd(&p.claude_settings), CLAUDE_ALLOW.join(", "), if b { "written" } else { "already set" }));
+            }
+        }
+        Ok(hook)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn tray_app(p: &Places, pay: &Payload, wiki_dir: &Path, port: u16, write_mode: &str, sandbox: bool, state: &mut Value, res: &mut Results) -> Result<(), InstallError> {
+    step("5", "Tray app and the Xenolith window");
+    info(&format!("{}: {}", fwd(&p.tray_exe), replace_file(&pay.tray, &p.tray_exe)?));
+    if cfg!(target_os = "macos") {
+        for line in posix_app::finish(&p.tray_dir, &pay.icons, sandbox)? {
+            info(&line);
+        }
+    }
+    if let Some(l) = &pay.loader {
+        replace_file(l, &p.tray_dir.join("WebView2Loader.dll"))?;
+    }
+    sync_dir(&pay.icons, &p.icons)?;
+    let n = |x: &Path| if cfg!(windows) { x.to_string_lossy().replace('/', "\\") } else { x.to_string_lossy().into_owned() };
+    let mut ini = vec![
+        "# Written by the xenolith installer. Read by xenolith-tray.".to_string(),
+        format!("serviceExe={}", n(&p.service)),
+        format!("wikiDir={}", n(wiki_dir)),
+        format!("logDir={}", n(&p.app.log_dir)),
+        format!("icons={}", n(&p.icons)),
+        format!("webviewDir={}", n(&p.webview)),
+        format!("port={port}"),
+        format!("curator={}", if cfg!(windows) && write_mode == "curated" { 1 } else { 0 }),
+    ];
+    #[cfg(windows)]
+    ini.extend([format!("service={}", windows::SERVICE_NAME), format!("task={}", windows::TRAY_TASK), format!("taskXml={}", n(&p.task_xml)), format!("runValue={}", windows::TRAY_RUN_VALUE)]);
+    ini.push(String::new());
+    write_lf(&p.tray_ini, &ini.join("\n"))?;
+    if sandbox {
+        info("sandbox: the tray is not started or registered");
+    } else {
+        tray_step(p, state, res)?;
+    }
+    Ok(())
+}
+
 /// Asks an app's command something it should answer at once.
-fn ask_app(cmd: &Path, args: &[&str]) -> sys::Ran {
-    run_in(cmd, args, None, &[], Duration::from_secs(30))
+fn ask_app(p: &Places, cmd: &Path, args: &[&str]) -> sys::Ran {
+    run_in(cmd, args, p.windows.as_ref().map(|_| p.home.as_path()), &[], Duration::from_secs(30))
+}
+
+/// Runs an app's command. A Windows one runs in the Windows profile: it can't start in a WSL folder.
+fn app_run(p: &Places, cmd: &Path, args: &[&str]) -> sys::Ran {
+    run_in(cmd, args, p.windows.as_ref().map(|_| p.home.as_path()), &[], Duration::from_secs(120))
 }
 
 /// Whether it never answered (it hung, or was stopped): no reason to stop the install, unlike a no.
@@ -733,7 +942,7 @@ fn curator_config(prev: &Value, codex_home: &Path, which: impl Fn(&str) -> Optio
 /// first time, and once more for a service an older release registered without the limit), running
 /// this build, healthy.
 #[cfg(windows)]
-fn service_step(p: &Places, wiki_dir: &Path, port: u16, _curated: bool) -> Result<&'static str, InstallError> {
+fn service_step(p: &Places, wiki_dir: &Path, port: u16, _curated: bool, _keep: bool) -> Result<&'static str, InstallError> {
     let n = |x: &Path| x.to_string_lossy().replace('/', "\\");
     write_lf(
         &p.service_ini,
@@ -852,8 +1061,11 @@ fn remove_node_runtime(p: &Places) {
 }
 
 #[cfg(unix)]
-fn service_step(p: &Places, _wiki_dir: &Path, port: u16, curated: bool) -> Result<&'static str, InstallError> {
-    for line in posix::install_services(p, port, curated)? {
+fn service_step(p: &Places, _wiki_dir: &Path, port: u16, curated: bool, keep: bool) -> Result<&'static str, InstallError> {
+    if keep {
+        info("your own service units are left as they are; the server restarts itself on a new program");
+    }
+    for line in restart_service(p, port, curated, keep)? {
         info(&line);
     }
     let build = sha12(&p.service);
@@ -954,37 +1166,35 @@ fn claude_plugin(cl: &Path, p: &Places, res: &mut Results) -> Result<(), Install
         t.find(['[', '{']).and_then(|i| serde_json::from_str(&t[i..]).ok()).unwrap_or(Value::Null)
     };
     let must = |args: &[&str]| -> Result<sys::Ran, InstallError> {
-        let r = run(cl, args);
+        let r = app_run(p, cl, args);
         if !r.ok {
             return Err(InstallError(format!("claude {} failed:\n{}{}", args.join(" "), r.stdout, r.stderr)));
         }
         Ok(r)
     };
-    let markets = json_of(&run(cl, &["plugin", "marketplace", "list", "--json"]));
+    let markets = json_of(&app_run(p, cl, &["plugin", "marketplace", "list", "--json"]));
     let known = markets.as_array().and_then(|a| a.iter().find(|m| m["name"] == CLAUDE_MARKET)).cloned();
     let have = known.is_some();
-    if let Some(path) = known
-        .as_ref()
-        .and_then(|k| k["path"].as_str().or(k["installLocation"].as_str()))
-        .filter(|path| PathBuf::from(path).to_string_lossy().to_lowercase() != p.market.to_string_lossy().to_lowercase())
+    if let Some(path) =
+        known.as_ref().and_then(|k| k["path"].as_str().or(k["installLocation"].as_str())).filter(|path| p.seen(path).to_string_lossy().to_lowercase() != p.market.to_string_lossy().to_lowercase())
     {
         return Err(InstallError(format!("Claude Code marketplace {CLAUDE_MARKET} already points to {path}. Check its source before installing.")));
     }
     if have {
         must(&["plugin", "marketplace", "update", CLAUDE_MARKET])?;
     } else {
-        must(&["plugin", "marketplace", "add", &p.market.to_string_lossy()])?;
+        must(&["plugin", "marketplace", "add", &p.native(&p.market)])?;
     }
     info(&format!("marketplace {CLAUDE_MARKET} {}", if have { "updated" } else { "added" }));
     let listed = || -> Option<Value> {
-        let all = json_of(&run(cl, &["plugin", "list", "--json"]));
+        let all = json_of(&app_run(p, cl, &["plugin", "list", "--json"]));
         let list = all.as_array().cloned().or_else(|| all["plugins"].as_array().cloned()).unwrap_or_default();
         list.into_iter().find(|x| x.to_string().contains(CLAUDE_PLUGIN_ID))
     };
     if listed().is_some() {
-        let u = run(cl, &["plugin", "update", CLAUDE_PLUGIN_ID]);
+        let u = app_run(p, cl, &["plugin", "update", CLAUDE_PLUGIN_ID]);
         info(&format!("claude plugin update: {}", u.last_line()));
-        let _ = run(cl, &["plugin", "enable", CLAUDE_PLUGIN_ID]);
+        let _ = app_run(p, cl, &["plugin", "enable", CLAUDE_PLUGIN_ID]);
     } else {
         must(&["plugin", "install", CLAUDE_PLUGIN_ID])?;
         info(&format!("installed {CLAUDE_PLUGIN_ID}"));
@@ -992,7 +1202,7 @@ fn claude_plugin(cl: &Path, p: &Places, res: &mut Results) -> Result<(), Install
     // Claude's cache is keyed by version: a re-render at the same version (stdio -> HTTP) is not picked up
     // by `plugin update`. Reinstall whenever the cached copy differs from what was just rendered.
     let mut mine = listed();
-    let cached = |m: &Option<Value>| m.as_ref().and_then(|x| x["installPath"].as_str()).map(PathBuf::from);
+    let cached = |m: &Option<Value>| m.as_ref().and_then(|x| x["installPath"].as_str()).map(|s| p.seen(s));
     if cached(&mine).is_some_and(|dir| tree_hash(&dir) != tree_hash(&p.rendered)) {
         must(&["plugin", "uninstall", CLAUDE_PLUGIN_ID])?;
         must(&["plugin", "install", CLAUDE_PLUGIN_ID])?;
@@ -1085,13 +1295,124 @@ fn with_env<T>(vars: &[(String, String)], f: impl FnOnce() -> T) -> T {
 
 // ---------------------------------------------------------------- uninstall
 
+/// Takes the plugin, the server entry and the settings out of one set of apps.
+fn disconnect_apps(p: &Places, o: &Opts, state: &Value, created: &[String]) -> Result<(), InstallError> {
+    let sandbox = o.sandbox.is_some();
+    let codex_id = state["codexPluginId"].as_str().unwrap_or("xenolith@personal").to_string();
+    let app = |name: &str| match &p.windows {
+        Some(w) => {
+            if name == "claude" {
+                w.claude.clone()
+            } else {
+                w.codex.clone()
+            }
+        }
+        None => which(name),
+    };
+    step("2", "Plugin and local marketplaces");
+    if !sandbox {
+        if let Some(cl) = app("claude") {
+            let u = app_run(p, cl.as_path(), &["plugin", "uninstall", CLAUDE_PLUGIN_ID]);
+            info(&format!("claude plugin uninstall: {}", if u.ok { "done".into() } else { u.last_line() }));
+            let m = app_run(p, cl.as_path(), &["plugin", "marketplace", "remove", CLAUDE_MARKET]);
+            info(&format!("claude plugin marketplace remove: {}", if m.ok { "done".into() } else { m.last_line() }));
+        }
+        if let Some(cx) = app("codex") {
+            let r = app_run(p, cx.as_path(), &["plugin", "remove", &codex_id]);
+            if codex_id == CLAUDE_PLUGIN_ID && r.ok {
+                let _ = app_run(p, cx.as_path(), &["plugin", "marketplace", "remove", CLAUDE_MARKET]);
+            }
+            info(&format!("codex plugin remove {codex_id}: {}", if r.ok { "done".into() } else { r.last_line() }));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&p.market);
+    info(&format!("removed {}", fwd(&p.market)));
+
+    step("3", "ChatGPT personal marketplace entry");
+    let mut emptied = false;
+    if apps::personal_market(p).is_ok_and(|name| name.is_some_and(|n| codex_id == format!("{PLUGIN}@{n}"))) {
+        edit_file(&p.personal_market, |text| {
+            let Some(t) = text else { return Ok(None) };
+            let Ok(mut m) = parse_object(t, &p.personal_market) else { return Ok(None) };
+            let Some(list) = m["plugins"].as_array_mut() else { return Ok(None) };
+            let before = list.len();
+            list.retain(|x| x["name"] != PLUGIN);
+            if list.len() == before {
+                return Ok(None);
+            }
+            emptied = list.is_empty();
+            Ok(Some(to_json(&m)))
+        })?;
+    }
+    if emptied && created.contains(&fwd(&p.personal_market)) {
+        let _ = std::fs::remove_file(&p.personal_market);
+        info(&format!("deleted {} (the installer created it)", fwd(&p.personal_market)));
+    }
+
+    step("4", "Claude desktop registration");
+    let mut desktop: Vec<PathBuf> = state["claudeDesktopConfigs"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(PathBuf::from)).collect()).unwrap_or_default();
+    desktop.extend(p.claude_desktop_configs());
+    desktop.dedup();
+    if !desktop.is_empty() && desktop_running(p, o.sandbox.as_deref()) {
+        warn("Claude desktop is running and would write the xenolith entry back: quit it (its tray icon > Quit), then uninstall again to remove it there.");
+        desktop.clear();
+    }
+    for file in desktop {
+        let changed = edit_file(&file, |text| {
+            let Some(t) = text else { return Ok(None) };
+            let Ok(mut c) = parse_object(t, &file) else { return Ok(None) };
+            let Some(servers) = c["mcpServers"].as_object_mut() else { return Ok(None) };
+            if servers.remove(SERVER).is_none() {
+                return Ok(None);
+            }
+            if servers.is_empty() {
+                c.as_object_mut().unwrap().remove("mcpServers");
+            }
+            Ok(Some(to_json(&c)))
+        })?;
+        if changed {
+            info(&format!("removed {SERVER} from {}", fwd(&file)));
+        }
+    }
+
+    step("5", "Global instruction blocks");
+    for file in [&p.codex_agents, &p.claude_md] {
+        let text = read_text(file)?.map(|t| t.replace("\r\n", "\n"));
+        let Some(next) = remove_block(text.as_deref()) else { continue };
+        if next.is_empty() && created.contains(&fwd(file)) {
+            let _ = std::fs::remove_file(file);
+            info(&format!("deleted {} (the installer created it)", fwd(file)));
+        } else {
+            edit_file(file, |_| Ok(Some(next.clone())))?;
+            info(&format!("{}: block removed", fwd(file)));
+        }
+    }
+
+    if let Some(text) = read_text(&p.codex_hooks)? {
+        match codex_hooks_remove(&text.replace("\r\n", "\n"), &hook_command(p)) {
+            Ok(None) => {
+                let _ = std::fs::remove_file(&p.codex_hooks);
+                info(&format!("deleted {} (it held only Xenolith's hooks)", fwd(&p.codex_hooks)));
+            }
+            Ok(Some(next)) => info(&format!("{}: {}", fwd(&p.codex_hooks), if edit_file(&p.codex_hooks, |_| Ok(Some(next)))? { "Xenolith's hooks removed" } else { "nothing of Xenolith's" })),
+            Err(InstallError(e)) => warn(&e),
+        }
+    }
+
+    step("6", "Tool approval: ChatGPT/Codex and Claude Code");
+    let a = edit_file(&p.codex_config, |t| toml_remove_approval(t, &codex_id))?;
+    info(if a { "removed the ChatGPT/Codex approval setting" } else { "nothing to remove in config.toml" });
+    let b = edit_file(&p.claude_settings, claude_allow_remove)?;
+    info(if b { "removed the Claude Code allow rules" } else { "no Claude Code allow rules to remove" });
+    Ok(())
+}
+
 fn uninstall(o: &Opts) -> Result<(), InstallError> {
     let (env, _) = environment(o.sandbox.as_deref());
     let p = Places::new(&env);
     let sandbox = o.sandbox.is_some();
     let mut state = load_state(&p);
     let created = created_list(&state);
-    let codex_id = state["codexPluginId"].as_str().unwrap_or("xenolith@personal").to_string();
     let cfg = read_json(&p.config).ok().flatten();
     println!("Xenolith uninstaller");
     #[cfg(windows)]
@@ -1146,101 +1467,14 @@ fn uninstall(o: &Opts) -> Result<(), InstallError> {
         info(&format!("kept the curator's Codex sign-in in {} (delete the folder to sign it out for good)", fwd(&p.curator_codex_home)));
     }
 
-    step("2", "Plugin and local marketplaces");
-    if !sandbox {
-        if let Some(cl) = which("claude") {
-            let u = run(cl.as_path(), &["plugin", "uninstall", CLAUDE_PLUGIN_ID]);
-            info(&format!("claude plugin uninstall: {}", if u.ok { "done".into() } else { u.last_line() }));
-            let m = run(cl.as_path(), &["plugin", "marketplace", "remove", CLAUDE_MARKET]);
-            info(&format!("claude plugin marketplace remove: {}", if m.ok { "done".into() } else { m.last_line() }));
-        }
-        if let Some(cx) = which("codex") {
-            let r = run(cx.as_path(), &["plugin", "remove", &codex_id]);
-            if codex_id == CLAUDE_PLUGIN_ID && r.ok {
-                let _ = run(cx.as_path(), &["plugin", "marketplace", "remove", CLAUDE_MARKET]);
-            }
-            info(&format!("codex plugin remove {codex_id}: {}", if r.ok { "done".into() } else { r.last_line() }));
+    disconnect_apps(&p, o, &state, &created)?;
+    if state["windows"].is_object() {
+        println!("\n  Windows apps");
+        match client::windows_places(o, &p, &state) {
+            Ok(w) => disconnect_apps(&w, o, &state["windows"], &created)?,
+            Err(InstallError(e)) => warn(&format!("the Windows apps keep their Xenolith plugin: {e}")),
         }
     }
-    let _ = std::fs::remove_dir_all(&p.market);
-    info(&format!("removed {}", fwd(&p.market)));
-
-    step("3", "ChatGPT personal marketplace entry");
-    let mut emptied = false;
-    if apps::personal_market(&p).is_ok_and(|name| name.is_some_and(|n| codex_id == format!("{PLUGIN}@{n}"))) {
-        edit_file(&p.personal_market, |text| {
-            let Some(t) = text else { return Ok(None) };
-            let Ok(mut m) = parse_object(t, &p.personal_market) else { return Ok(None) };
-            let Some(list) = m["plugins"].as_array_mut() else { return Ok(None) };
-            let before = list.len();
-            list.retain(|x| x["name"] != PLUGIN);
-            if list.len() == before {
-                return Ok(None);
-            }
-            emptied = list.is_empty();
-            Ok(Some(to_json(&m)))
-        })?;
-    }
-    if emptied && created.contains(&fwd(&p.personal_market)) {
-        let _ = std::fs::remove_file(&p.personal_market);
-        info(&format!("deleted {} (the installer created it)", fwd(&p.personal_market)));
-    }
-
-    step("4", "Claude desktop registration");
-    let mut desktop: Vec<PathBuf> = state["claudeDesktopConfigs"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(PathBuf::from)).collect()).unwrap_or_default();
-    desktop.extend(p.claude_desktop_configs());
-    desktop.dedup();
-    if !desktop.is_empty() && desktop_running(o.sandbox.as_deref()) {
-        warn("Claude desktop is running and would write the xenolith entry back: quit it (its tray icon > Quit), then uninstall again to remove it there.");
-        desktop.clear();
-    }
-    for file in desktop {
-        let changed = edit_file(&file, |text| {
-            let Some(t) = text else { return Ok(None) };
-            let Ok(mut c) = parse_object(t, &file) else { return Ok(None) };
-            let Some(servers) = c["mcpServers"].as_object_mut() else { return Ok(None) };
-            if servers.remove(SERVER).is_none() {
-                return Ok(None);
-            }
-            if servers.is_empty() {
-                c.as_object_mut().unwrap().remove("mcpServers");
-            }
-            Ok(Some(to_json(&c)))
-        })?;
-        if changed {
-            info(&format!("removed {SERVER} from {}", fwd(&file)));
-        }
-    }
-
-    step("5", "Global instruction blocks");
-    for file in [&p.codex_agents, &p.claude_md] {
-        let text = read_text(file)?.map(|t| t.replace("\r\n", "\n"));
-        let Some(next) = remove_block(text.as_deref()) else { continue };
-        if next.is_empty() && created.contains(&fwd(file)) {
-            let _ = std::fs::remove_file(file);
-            info(&format!("deleted {} (the installer created it)", fwd(file)));
-        } else {
-            edit_file(file, |_| Ok(Some(next.clone())))?;
-            info(&format!("{}: block removed", fwd(file)));
-        }
-    }
-
-    if let Some(text) = read_text(&p.codex_hooks)? {
-        match codex_hooks_remove(&text.replace("\r\n", "\n"), &hook_command(&p)) {
-            Ok(None) => {
-                let _ = std::fs::remove_file(&p.codex_hooks);
-                info(&format!("deleted {} (it held only Xenolith's hooks)", fwd(&p.codex_hooks)));
-            }
-            Ok(Some(next)) => info(&format!("{}: {}", fwd(&p.codex_hooks), if edit_file(&p.codex_hooks, |_| Ok(Some(next)))? { "Xenolith's hooks removed" } else { "nothing of Xenolith's" })),
-            Err(InstallError(e)) => warn(&e),
-        }
-    }
-
-    step("6", "Tool approval: ChatGPT/Codex and Claude Code");
-    let a = edit_file(&p.codex_config, |t| toml_remove_approval(t, &codex_id))?;
-    info(if a { "removed the ChatGPT/Codex approval setting" } else { "nothing to remove in config.toml" });
-    let b = edit_file(&p.claude_settings, claude_allow_remove)?;
-    info(if b { "removed the Claude Code allow rules" } else { "no Claude Code allow rules to remove" });
 
     step("7", "Paste file");
     let _ = std::fs::remove_file(&p.paste);
@@ -1249,10 +1483,18 @@ fn uninstall(o: &Opts) -> Result<(), InstallError> {
     if let Err(InstallError(why)) = launcher::change(&p, &mut state, false, sandbox) {
         warn(&why)
     }
+    let was_client = state["mode"] == client::MODE;
+    for k in ["mode", "keepService", "client", "windows"] {
+        state[k] = Value::Null;
+    }
     state["uninstalledAt"] = json!(xenolith_core::text::local_iso(&xenolith_core::text::now()));
     state["created"] = json!(created.into_iter().filter(|f| Path::new(f).exists()).collect::<Vec<_>>());
     write_lf(&p.state, &to_json(&state))?;
     println!("\nUninstalled. Backups (*.bak-xenolith) were kept.");
+    if was_client {
+        println!("The library on the server is untouched. This computer's pairing is still in {}: delete remote.json there, and revoke it on the server.", fwd(&p.app.config_dir));
+        return Ok(());
+    }
     println!("Your wiki is untouched at: {}", cfg.as_ref().and_then(|c| c["wikiDir"].as_str()).map(String::from).unwrap_or_else(|| fwd(&p.default_wiki)));
     #[cfg(windows)]
     println!("The service stays until you run `xenolith uninstall-service` in an elevated terminal.");

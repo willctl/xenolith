@@ -91,7 +91,7 @@ pub fn install_services(p: &Places, port: u16, curator: bool) -> Result<Vec<Stri
         }
         done.extend(load_launch_agents(&dir, &format!("gui/{}", uid()), &jobs, &path, &mut |args| run(Path::new("launchctl"), args))?);
     } else {
-        let dir = p.app.config_dir.parent().map(|d| d.join("systemd").join("user")).unwrap_or_else(|| p.home.join(".config").join("systemd").join("user"));
+        let dir = units(p);
         std::fs::create_dir_all(&dir).map_err(err)?;
         std::fs::write(dir.join(SERVER_UNIT), unit("Xenolith MCP server (127.0.0.1)", &server_args, &path, 2)).map_err(err)?;
         let mut units = vec![SERVER_UNIT];
@@ -108,6 +108,25 @@ pub fn install_services(p: &Places, port: u16, curator: bool) -> Result<Vec<Stri
         }
     }
     Ok(done)
+}
+
+fn units(p: &Places) -> PathBuf {
+    p.app.config_dir.parent().map(|d| d.join("systemd").join("user")).unwrap_or_else(|| p.home.join(".config").join("systemd").join("user"))
+}
+
+/// Whether this installer set the server up here.
+#[cfg(target_os = "linux")]
+pub fn has_server_unit(p: &Places) -> bool {
+    units(p).join(SERVER_UNIT).exists()
+}
+
+/// The curator of a server whose units are the owner's: its own user unit, restarted on the new program.
+/// The server restarts itself (--exit-on-upgrade).
+pub fn restart_own_curator(p: &Places) -> Option<String> {
+    units(p).join(CURATOR_UNIT).exists().then(|| {
+        let r = run(Path::new("systemctl"), &["--user", "restart", CURATOR_UNIT]);
+        format!("{CURATOR_UNIT}: {}", if r.ok { "restarted".into() } else { r.last_line() })
+    })
 }
 
 /// What launchctl is to these functions: the real one, or a fake in the tests.
@@ -176,7 +195,7 @@ pub fn uninstall_services(p: &Places) -> Vec<String> {
             }
         }
     } else {
-        let dir = p.app.config_dir.parent().map(|d| d.join("systemd").join("user")).unwrap_or_else(|| p.home.join(".config").join("systemd").join("user"));
+        let dir = units(p);
         for u in [SERVER_UNIT, CURATOR_UNIT] {
             if dir.join(u).exists() {
                 let _ = run(Path::new("systemctl"), &["--user", "disable", "--now", u]);

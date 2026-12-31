@@ -32,7 +32,7 @@ to see which page changed.
 ## Install
 
 Run the installer on the computer that will store your files.
-Already have a server? [Pair a client](docs/clients.md#pair-an-app) instead.
+Already have a server? [Install a client](docs/clients.md#install-a-client) instead.
 
 The installer checks the archive checksum and enables automatic approval
 for Xenolith tools by default. To review tool requests yourself,
@@ -80,7 +80,8 @@ Optional embeddings send text to a separate provider.
 | What you need | Setup |
 | --- | --- |
 | Read and edit in a browser | [Pair a browser](docs/access.md#pair-a-browser) |
-| Use one server from several apps | [Configure HTTPS](docs/clients.md#host-without-a-proxy) and [pair an app](docs/clients.md#pair-an-app) |
+| Use one server from several computers | [Configure HTTPS](docs/clients.md#host-without-a-proxy) and [install a client](docs/clients.md#install-a-client) |
+| Connect Windows apps to a client in WSL | [Install with `--windows-apps`](docs/clients.md#windows-apps-with-a-client-in-wsl) |
 | Let subagents read one project's notes | [Automatic project access](docs/projects.md) |
 | Work with a copy on each computer | [Sync selected spaces](docs/sync.md) |
 

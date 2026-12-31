@@ -3,7 +3,7 @@
 use super::{Remote, Role, Router};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::io::{BufRead, Write};
+use std::io::Write;
 use std::sync::mpsc::sync_channel;
 use std::time::{Duration, Instant};
 use xenolith_core::text::hash_text;
@@ -64,7 +64,9 @@ fn hook_result(ok: bool) -> Value {
     json!({"content":[{"type":"text","text":out.to_string()}]})
 }
 
-pub(in crate::remote) fn serve(remote: Remote) -> Option<()> {
+/// `command_hooks`: also take the roles that the plugin's command hook (`xenolith hook role`) records,
+/// for a plugin that doesn't call this connection from its hook.
+pub(in crate::remote) fn serve(remote: Remote, lines: crate::remote::Messages, command_hooks: bool) -> Option<()> {
     let mut pending = Pending::default();
     let mut ready = false;
     let mut router = Router::new(remote);
@@ -77,7 +79,7 @@ pub(in crate::remote) fn serve(remote: Remote) -> Option<()> {
         }
         Some(())
     });
-    for line in std::io::stdin().lock().lines() {
+    for line in lines {
         let d: Value = serde_json::from_str(&line.ok()?).ok()?;
         let Some(id) = d.get("id") else { continue };
         let p = &d["params"];
@@ -93,7 +95,7 @@ pub(in crate::remote) fn serve(remote: Remote) -> Option<()> {
             }
             "tools/call" => {
                 caller = pending.take(p);
-                if caller.is_none() {
+                if caller.is_none() && !command_hooks {
                     send(&super::refused(&d))?;
                     continue;
                 }

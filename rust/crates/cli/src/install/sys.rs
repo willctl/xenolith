@@ -89,6 +89,10 @@ pub fn run(cmd: &Path, args: &[&str]) -> Ran {
     run_in(cmd, args, None, &[], Duration::from_secs(120))
 }
 
+/// PowerShell for how many processes the Claude desktop app has.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub const CLAUDE_DESKTOP: &str = r"@(Get-Process claude -ErrorAction SilentlyContinue | Where-Object { $_.Path -match '\\WindowsApps\\Claude_|\\AnthropicClaude\\' }).Count";
+
 /// Whether the Claude desktop app is running. It keeps its claude_desktop_config.json in memory and
 /// writes it back when it saves a setting or quits, so an edit made while it runs is lost (seen on
 /// 2026-10-06: the install's xenolith entry was replaced by the old one six minutes later). Only the
@@ -97,8 +101,7 @@ pub fn claude_desktop_running() -> bool {
     #[cfg(windows)]
     {
         let ps = PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-        let script = r"@(Get-Process claude -ErrorAction SilentlyContinue | Where-Object { $_.Path -match '\\WindowsApps\\Claude_|\\AnthropicClaude\\' }).Count";
-        let r = run(&ps, &["-NoProfile", "-NonInteractive", "-Command", script]);
+        let r = run(&ps, &["-NoProfile", "-NonInteractive", "-Command", CLAUDE_DESKTOP]);
         r.ok && r.stdout.trim().parse::<u32>().is_ok_and(|n| n > 0)
     }
     #[cfg(target_os = "macos")]

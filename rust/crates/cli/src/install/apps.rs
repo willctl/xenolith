@@ -1,7 +1,7 @@
 //! Check registrations without running hook commands or changing trust decisions.
 
 use super::files::{SERVER, parse_toml, plugin_version, read_json, read_text};
-use super::places::{Places, fwd};
+use super::places::Places;
 use super::{CLAUDE_PLUGIN_ID, InstallError, hook_command};
 use serde_json::Value;
 use std::path::Path;
@@ -98,7 +98,7 @@ fn claude_conflict(p: &Places, expected: &str) -> Result<(), InstallError> {
     let settings = read_json(&p.claude_settings)?.unwrap_or_default();
     let markets = read_json(&dir.join("plugins/known_marketplaces.json"))?.unwrap_or_default();
     let local = &markets[super::CLAUDE_MARKET];
-    if expected == CLAUDE_PLUGIN_ID && !local.is_null() && local["source"]["path"].as_str().or_else(|| local["installLocation"].as_str()).map(Path::new) != Some(&p.market) {
+    if expected == CLAUDE_PLUGIN_ID && !local.is_null() && local["source"]["path"].as_str().or_else(|| local["installLocation"].as_str()).map(|s| p.seen(s)).as_ref() != Some(&p.market) {
         return Err(InstallError("Conflicting Claude Code marketplace. Check the source of xenolith-local.".into()));
     }
     let installed = read_json(&dir.join("plugins/installed_plugins.json"))?.unwrap_or_default();
@@ -129,7 +129,7 @@ fn claude_conflict(p: &Places, expected: &str) -> Result<(), InstallError> {
 fn codex_conflict(p: &Places, config: &toml::Table, id: &str) -> Result<(), InstallError> {
     if id == CLAUDE_PLUGIN_ID
         && let Some(m) = config.get("marketplaces").and_then(|v| v.get(super::CLAUDE_MARKET))
-        && (m.get("source_type").and_then(toml::Value::as_str) != Some("local") || m.get("source").and_then(toml::Value::as_str).map(Path::new) != Some(&p.market))
+        && (m.get("source_type").and_then(toml::Value::as_str) != Some("local") || m.get("source").and_then(toml::Value::as_str).map(|s| p.seen(s)).as_ref() != Some(&p.market))
     {
         return Err(InstallError("Conflicting Codex marketplace. Check the source of xenolith-local.".into()));
     }
@@ -168,7 +168,7 @@ pub fn codex_has_approvals(p: &Places, id: &str, direct: bool) -> bool {
     EVENTS.iter().all(|(event, key, _)| {
         let prefix = if direct {
             let Some((group, item, _)) = commands(&doc, event).into_iter().next() else { return false };
-            format!("{}:{key}:{group}:{item}", p.codex_hooks.display())
+            format!("{}:{key}:{group}:{item}", p.native(&p.codex_hooks))
         } else {
             format!("{id}:plugin.json#hooks[0]:{key}:0:0")
         };
@@ -183,8 +183,12 @@ fn expected_hook(p: &Places, public: bool) -> String {
 fn check_server(p: &Places, dir: &Path, public: bool) -> Option<String> {
     let servers = json(&dir.join(".mcp.json"));
     let entry = &servers["mcpServers"][SERVER];
-    let launcher = if public { SERVER.to_owned() } else { fwd(&p.agent) };
-    (entry["command"] != launcher || entry["args"] != serde_json::json!(["serve"])).then(|| "its plugin uses a different Xenolith MCP launcher".into())
+    let want = if public { serde_json::json!({ "command": SERVER, "args": ["serve"] }) } else { p.server_entry() };
+    (entry["command"] != want["command"] || entry["args"] != want["args"]).then(|| "its plugin uses a different Xenolith MCP launcher".into())
+}
+
+fn project_hooks() -> Value {
+    serde_json::from_str(super::files::PROJECT_HOOKS).expect("project hooks")
 }
 
 fn claude_code(p: &Places, version: &str) -> Option<String> {
@@ -206,9 +210,9 @@ fn claude_code(p: &Places, version: &str) -> Option<String> {
         return Some("Claude Code hooks are disabled.".into());
     }
     let Some(at) = installed["plugins"][id][0]["installPath"].as_str() else { return Some(format!("it has no {id} plugin")) };
-    let at = Path::new(at);
+    let at = &p.seen(at);
     if id == PROJECTS_ID {
-        let expected: Value = serde_json::from_str(include_str!("../../../../../integrations/claude-projects/plugin/hooks/hooks.json")).expect("project hooks");
+        let expected = project_hooks();
         let server: Value = serde_json::from_str(include_str!("../../../../../integrations/claude-projects/plugin/.mcp.json")).expect("project server");
         return (json(&at.join("hooks/hooks.json")) != expected || json(&at.join(".mcp.json")) != server).then(|| "Check the Claude Code project plugin hooks and MCP launcher.".into());
     }
@@ -216,6 +220,9 @@ fn claude_code(p: &Places, version: &str) -> Option<String> {
         return Some(format!("its plugin version does not match {version}"));
     }
     let hooks = json(&at.join("hooks/hooks.json"));
+    if p.mcp_hooks && !public {
+        return if hooks == project_hooks() { check_server(p, at, public) } else { Some("its plugin doesn't have this pairing's access check".into()) };
+    }
     for (ev, suffix) in [("SessionStart", ""), ("Stop", " stop"), ("PreToolUse", " role")] {
         if commands(&hooks, ev) != [(0, 0, format!("{}{suffix}", expected_hook(p, public)))] {
             return Some(format!("missing, duplicate or conflicting Claude Code {ev} hook"));
@@ -271,7 +278,7 @@ fn desktop(p: &Places, config: &Path) -> Option<String> {
     let entry = json(config)["mcpServers"][SERVER].clone();
     match entry["command"].as_str() {
         None => Some("its config has no xenolith entry (it may have removed it: \"Allow user-added MCP servers\")".into()),
-        Some(c) if c != fwd(&p.agent) => Some(format!("its xenolith entry starts another program ({c})")),
+        Some(c) if !p.is_server_entry(&entry) => Some(format!("its xenolith entry starts another program ({c})")),
         Some(_) => None,
     }
 }

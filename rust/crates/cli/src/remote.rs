@@ -2,10 +2,19 @@
 //! or become a local principal when the server is down.
 use serde_json::{Value, json};
 use std::io::{BufRead, IsTerminal, Write};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use xenolith_core::{embed, grants, paths::AppPaths, wiki};
 
 pub mod projects;
+
+/// The computer's own pairing. Claude Code and Codex use it, and so does every other app when it
+/// isn't an automatic project pairing.
+pub const MAIN: &str = "remote.json";
+/// The pairing for apps that can't show who is calling, such as Claude desktop. An automatic
+/// project pairing refuses those, so they get a narrower grant of their own.
+pub const APPS: &str = "remote-app.json";
+
 #[derive(Debug)]
 enum Failure {
     Client,
@@ -36,6 +45,8 @@ struct Remote {
     url: String,
     token: String,
     session: Option<String>,
+    /// When the grant ends, in milliseconds. Unknown for a token piped to `remote configure`.
+    expires: Option<i64>,
 }
 
 impl Remote {
@@ -52,14 +63,18 @@ impl Remote {
         {
             return None;
         }
-        Some(Self { projects: false, url: url.into(), token: token.into(), session: None })
+        Some(Self { projects: false, url: url.into(), token: token.into(), session: None, expires: None })
     }
 
     fn load() -> Option<Self> {
-        let text = std::fs::read_to_string(AppPaths::current().config_dir.join("remote.json")).ok()?;
+        Self::load_from(&AppPaths::current().config_dir, MAIN)
+    }
+    fn load_from(dir: &Path, profile: &str) -> Option<Self> {
+        let text = std::fs::read_to_string(dir.join(profile)).ok()?;
         let profile: Value = serde_json::from_str(&text).ok()?;
         let mut client = Self::new(profile["url"].as_str()?, profile["token"].as_str()?)?;
         client.projects = profile["projects"] == true;
+        client.expires = profile["expiresAt"].as_i64();
         Some(client)
     }
 
@@ -160,25 +175,35 @@ fn configure(url: &str) -> Option<()> {
     let mut line = String::new();
     std::io::stdin().read_line(&mut line).ok()?;
     let remote = Remote::new(url, line.trim())?;
-    save(remote)
+    save(&AppPaths::current().config_dir, MAIN, remote)
 }
 
-fn connect(url: &str) -> Option<()> {
+/// The MCP address for what a person has at hand: the server's origin, its browser address or the
+/// address itself.
+pub fn endpoint(url: &str) -> Option<String> {
     let base = url.trim_end_matches('/');
-    let normalized;
-    let url = if let Some(authority) = base.strip_prefix("https://").map(|s| s.strip_suffix("/ui").unwrap_or(s)).filter(|s| !s.contains('/')) {
-        normalized = format!("https://{authority}/mcp");
-        &normalized
-    } else {
-        base
+    let url = match base.strip_prefix("https://").map(|s| s.strip_suffix("/ui").unwrap_or(s)).filter(|s| !s.contains('/')) {
+        Some(authority) => format!("https://{authority}/mcp"),
+        None => base.to_owned(),
     };
-    let mut remote = Remote::endpoint(url, "")?;
-    let dest = AppPaths::current().config_dir.join("remote.json");
-    if dest.exists() {
-        eprintln!("A connection already exists. Choose another XENOLITH_CONFIG_DIR or use remote configure to replace it.");
+    Remote::endpoint(&url, "").map(|r| r.url)
+}
+
+fn connect(url: &str, profile: &str) -> Option<()> {
+    let dir = AppPaths::current().config_dir;
+    if profile == MAIN && dir.join(profile).exists() {
+        eprintln!("A connection already exists. Choose another XENOLITH_CONFIG_DIR, or replace it with xenolith install --client <url> --pair.");
         return None;
     }
-    eprintln!("Connecting to {url}. In Xenolith Settings choose Connect an app. Paste the one-time app code here and press Enter.");
+    pair(&dir, url, profile)
+}
+
+/// Redeems a one-time app code and keeps the grant. An earlier pairing stays until the new one works.
+pub fn pair(dir: &Path, url: &str, profile: &str) -> Option<()> {
+    let url = &endpoint(url)?;
+    let mut remote = Remote::endpoint(url, "")?;
+    let which = if profile == APPS { " with Read and save notes" } else { "" };
+    eprintln!("Connecting to {url}. In Xenolith Settings choose Connect an app{which}. Paste the one-time app code here and press Enter.");
     let mut code = String::new();
     std::io::stdin().read_line(&mut code).ok()?;
     let code = code.trim();
@@ -191,7 +216,15 @@ fn connect(url: &str) -> Option<()> {
     let result = &reply["result"];
     let mut client = Remote::new(url, result["token"].as_str()?)?;
     client.projects = result["projects"] == true;
-    save(client)?;
+    client.expires = result["expiresAt"].as_i64();
+    if profile == APPS && client.projects {
+        let id = result["id"].as_str().unwrap_or("<id>");
+        eprintln!(
+            "That code pairs Claude Code and Codex. Create one with Read and save notes or Read only for the other apps. On the server, run `xenolith token revoke {id}` to end the grant it made."
+        );
+        return None;
+    }
+    save(dir, profile, client)?;
     eprintln!(
         "{} Token ID: {}",
         if result["projects"] == true {
@@ -205,15 +238,17 @@ fn connect(url: &str) -> Option<()> {
     );
     Some(())
 }
-fn save(remote: Remote) -> Option<()> {
-    let dir = AppPaths::current().config_dir;
-    std::fs::create_dir_all(&dir).ok()?;
+fn save(dir: &Path, profile: &str, remote: Remote) -> Option<()> {
+    std::fs::create_dir_all(dir).ok()?;
     wiki::write_private(
-        &dir.join("remote.json"),
+        &dir.join(profile),
         &{
             let mut v = json!({"url":remote.url,"token":remote.token});
             if remote.projects {
                 v["projects"] = json!(true)
+            }
+            if let Some(at) = remote.expires {
+                v["expiresAt"] = json!(at)
             }
             v.to_string()
         },
@@ -225,8 +260,58 @@ fn save(remote: Remote) -> Option<()> {
 pub fn automatic() -> bool {
     Remote::load().is_some_and(|r| r.projects)
 }
-fn serve(claude_hooks: bool) -> Option<()> {
-    let Some(mut remote) = Remote::load() else {
+
+/// A saved pairing, without its token.
+pub struct Pairing {
+    pub url: String,
+    pub projects: bool,
+    pub expires: Option<i64>,
+}
+pub fn pairing(dir: &Path, profile: &str) -> Option<Pairing> {
+    Remote::load_from(dir, profile).map(|r| Pairing { url: r.url, projects: r.projects, expires: r.expires })
+}
+
+/// The version of the server that answers this pairing, or why none does.
+pub fn probe(dir: &Path, profile: &str) -> Result<String, String> {
+    let mut remote = Remote::load_from(dir, profile).ok_or("this computer isn't paired")?;
+    let hello =
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"xenolith-client","version":xenolith_core::VERSION}}});
+    let reply = remote.send(&hello, "10").map_err(|e| e.to_string())?;
+    reply["result"]["serverInfo"]["version"].as_str().map(String::from).ok_or_else(|| "the server refused this pairing".into())
+}
+
+const DAY_MS: i64 = 86_400_000;
+/// What to tell the person in the week before a grant ends, so it never ends as a surprise.
+fn ending(remote: &Remote) -> Option<String> {
+    let left = remote.expires? - xenolith_core::text::now_ms();
+    (left < 7 * DAY_MS).then(|| {
+        let when = if left <= 0 { "has ended".into() } else { format!("ends in {} day(s)", left / DAY_MS + 1) };
+        format!("Tell the user: this computer's access to Xenolith {when}. `xenolith install --client {} --pair` renews it with a new app code.", remote.url)
+    })
+}
+
+type Messages<'a> = &'a mut dyn Iterator<Item = std::io::Result<String>>;
+
+/// One command for every app. Claude Code and Codex show who is calling, so they use the automatic
+/// project pairing. Any other app uses its own pairing, and without one it is refused.
+fn serve_app() -> Option<()> {
+    let mut lines = std::io::stdin().lock().lines();
+    let Some(remote) = Remote::load().filter(|r| r.projects) else { return serve(false, &mut lines) };
+    let first = lines.next()?.ok()?;
+    let hello: Value = serde_json::from_str(&first).ok()?;
+    let mut lines = std::iter::once(Ok(first)).chain(lines);
+    match hello["params"]["clientInfo"]["name"].as_str() {
+        Some("claude-code") => projects::claude::serve(remote, &mut lines, true),
+        Some("codex-mcp-client") => serve(false, &mut lines),
+        _ => match Remote::load_from(&AppPaths::current().config_dir, APPS) {
+            Some(app) => relay(app, &mut lines),
+            None => serve(false, &mut lines),
+        },
+    }
+}
+
+fn serve(claude_hooks: bool, lines: Messages) -> Option<()> {
+    let Some(remote) = Remote::load() else {
         eprintln!("xenolith: missing or invalid remote profile");
         return None;
     };
@@ -235,11 +320,11 @@ fn serve(claude_hooks: bool) -> Option<()> {
             eprintln!("xenolith: Claude MCP hooks require an automatic project profile");
             return None;
         }
-        return projects::claude::serve(remote);
+        return projects::claude::serve(remote, lines, false);
     }
     if remote.projects {
         let mut router = projects::Router::new(remote);
-        for line in std::io::stdin().lock().lines() {
+        for line in lines {
             let d: Value = serde_json::from_str(&line.ok()?).ok()?;
             if d.get("id").is_some() {
                 writeln!(std::io::stdout().lock(), "{}", router.answer(&d, None)).ok()?;
@@ -247,7 +332,12 @@ fn serve(claude_hooks: bool) -> Option<()> {
         }
         return Some(());
     }
-    for line in std::io::stdin().lock().lines() {
+    relay(remote, lines)
+}
+
+/// Passes an app's messages on with its grant.
+fn relay(mut remote: Remote, lines: Messages) -> Option<()> {
+    for line in lines {
         let line = line.ok()?;
         if line.trim().is_empty() {
             continue;
@@ -276,10 +366,13 @@ fn serve(claude_hooks: bool) -> Option<()> {
 fn collect() -> Option<String> {
     // Never send the event, working directory or transcript. Leave the page list for context_start.
     let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"context_start","arguments":{"app":"hook"}}});
-    let reply = Remote::load()?.post(&request, "4")?;
+    let mut remote = Remote::load()?;
+    let reply = remote.post(&request, "4");
+    let notice = ending(&remote);
+    let Some(reply) = reply else { return notice };
     let result = &reply["result"];
     if result["isError"] == true {
-        return None;
+        return notice;
     }
     let text = result["content"][0]["text"].as_str()?;
     if text.starts_with("Read-only project ") {
@@ -292,22 +385,31 @@ fn collect() -> Option<String> {
         out.push_str(&heading);
         out.extend(rest.split("\n## ").next()?.trim().chars().take(2000));
     }
+    if let Some(notice) = notice {
+        out.push_str("\n\n");
+        out.push_str(&notice);
+    }
     Some(out)
 }
 
 pub fn run(args: &[String]) -> ! {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     let result = match args.as_slice() {
-        ["connect", url] => connect(url),
+        ["connect", url] => connect(url, MAIN),
+        ["connect", url, "--app"] => connect(url, APPS),
         ["configure", url] => configure(url),
-        ["serve"] => std::process::exit(i32::from(serve(false).is_none())),
-        ["serve", "--claude-hooks"] => std::process::exit(i32::from(serve(true).is_none())),
+        ["serve"] => std::process::exit(i32::from(serve_app().is_none())),
+        ["serve", "--claude-hooks"] => std::process::exit(i32::from(serve(true, &mut std::io::stdin().lock().lines()).is_none())),
         ["hook", "role"] => {
             let _ = projects::register();
             std::process::exit(0)
         }
         ["hook"] if automatic() => crate::hook::run_with(|| {
-            Some("Parents: call context_start and save reusable Git decisions in project:current. Give workers explicit permission to read the project as needed. Workers: skip session setup and saves. Return findings to the parent.".into())
+            let rules = "Parents: call context_start and save reusable Git decisions in project:current. Give workers explicit permission to read the project as needed. Workers: skip session setup and saves. Return findings to the parent.";
+            Some(match Remote::load().as_ref().and_then(ending) {
+                Some(notice) => format!("{rules}\n\n{notice}"),
+                None => rules.into(),
+            })
         }),
         ["hook"] => crate::hook::run_with(collect),
         ["hook", "stop"] => crate::hook::run_stop(),

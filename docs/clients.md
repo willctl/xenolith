@@ -3,12 +3,92 @@
 | Client | How to connect | Access |
 | --- | --- | --- |
 | Browser | Run `xenolith pair` on the server and [enter the code in your browser](access.md#pair-a-browser). | Full owner access |
-| App | Create an app code in Settings and [run `xenolith remote connect`](#pair-an-app) on the client. | Read or read and save notes |
-| Claude Code or Codex with subagents | [Pair a trusted profile](projects.md). | Personal access for the parent and project reads for workers |
+| Claude Code, Codex, ChatGPT or Claude Desktop | [Install a client](#install-a-client). | Personal access for the parent and project reads for workers |
+| Windows apps with the client in WSL | [Install the client in WSL](#windows-apps-with-a-client-in-wsl). | The same |
+| Any other MCP app | Create an app code in Settings and [run `xenolith remote connect`](#pair-an-app) on the client. | Read or read and save notes |
 
 Keep each code in its intended client. If the server has no HTTPS address
 yet, [configure HTTPS](#host-without-a-proxy) first. For a build without
 pairing commands, use [manual setup](#manual-setup-and-server-configuration).
+
+## Install a client
+
+A client uses the library on your server. It gets the `xenolith` program, a
+pairing and the plugins for its apps. It has no library, service or tray.
+Client installs need a release later than 2.7.0.
+
+1. In an authenticated window on the server, open Settings, select
+   `Connect an app` and choose `Pair with automatic projects`. For a computer
+   that should only read, or read and save notes, choose one of those instead.
+2. On the client, run the installer with your server's address and paste the
+   code when it asks.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/willctl/xenolith/main/install.sh | sh -s -- --client https://memory.example:8443
+```
+
+From an [extracted release](install.md#install-from-an-archive) on any
+system, run `xenolith install --client https://memory.example:8443`.
+
+3. Restart your apps and review any hook prompts.
+4. Run `xenolith doctor`. It checks the server, how long the access lasts and
+   each app.
+
+Claude Desktop doesn't say which conversation or subagent is calling, so an
+automatic project pairing refuses it. Give it an ordinary code of its own,
+then install again to register it:
+
+```sh
+xenolith remote connect https://memory.example:8443 --app
+xenolith install
+```
+
+| Task | Command on the client |
+| --- | --- |
+| Update the client | `xenolith update` |
+| Renew access, or move to another server | `xenolith install --client <url> --pair` |
+| Check the connection and every app | `xenolith doctor` |
+| Remove it from the apps | `xenolith uninstall` |
+
+Access lasts up to 30 days. In the last week, new conversations say so.
+Commands that manage a library, such as `xenolith spaces`, run on the server.
+
+### Windows apps with a client in WSL
+
+Use this when Xenolith should run in WSL and your apps run on Windows. In the
+distribution, add `--windows-apps`:
+
+```sh
+xenolith install --client https://memory.example:8443 --windows-apps
+```
+
+This connects the apps in WSL and the Windows ones: Claude Code, Codex and
+ChatGPT, and Claude Desktop. The Windows apps start the client with
+`wsl.exe -d <distribution> --exec`. The Windows profile gets the plugin files
+and app settings. The program and the pairing stay in WSL.
+
+Later installs and updates keep both sides connected. Add
+`--no-windows-apps` once to disconnect the Windows ones. The installer needs
+`claude.exe` or `codex.exe` on the Windows PATH, and it stops if Windows has a
+Xenolith of its own.
+
+## Run a server for other computers
+
+`xenolith install --server` sets up a library without the tray and without
+connecting apps on that machine. Add the [HTTPS options](#host-without-a-proxy).
+If the new version isn't healthy after an update, the installer puts the
+previous programs, window files and config back and says so.
+
+To start the service from your own systemd unit, for example to limit
+its network access or to load the TLS key as a credential, run
+`xenolith install --server --keep-service`. The installer then never writes or
+changes a unit. Your unit must run
+`xenolith-service serve --http --port <port> --exit-on-upgrade` as the same
+user with `Restart=always`, so that it starts again on a new program. If you
+have a user unit named `xenolith-curator.service`, the installer restarts it.
+
+An install remembers its options. `xenolith update` on the server and on each
+client is all an update takes.
 
 ## Recovering a remote connection
 
@@ -65,8 +145,8 @@ Use [token revocation](access.md#tokens) to remove an app's grant.
 
 On a new computer, extract the archive for your OS. Run the included
 `xenolith` executable directly (`./xenolith` on macOS and Linux,
-`.\xenolith.exe` in PowerShell). Use a stable folder. Skip the local
-installer when this computer should only connect to another server.
+`.\xenolith.exe` in PowerShell). Use a stable folder. These steps are for an
+app that [the client installer](#install-a-client) doesn't set up.
 
 1. In an authenticated window on the server, open Settings and select `Connect an app`.
 2. Run `xenolith remote connect https://memory.example:8443/mcp` on the new

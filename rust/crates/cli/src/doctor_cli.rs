@@ -9,6 +9,9 @@ use xenolith_core::wiki;
 
 pub fn run(args: &[String]) -> ! {
     let json_out = args.iter().any(|a| a == "--json");
+    if let Some(url) = crate::install::client::server() {
+        crate::install::client::doctor(&url, json_out, args.iter().position(|a| a == "--sandbox").and_then(|i| args.get(i + 1)).map(Into::into))
+    }
     let paths = AppPaths::current();
     let up = upgrade::status_json(&paths);
     let left = upgrade::leftovers(&paths, &root());

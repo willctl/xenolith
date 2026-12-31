@@ -2,7 +2,7 @@
 
 [Install Xenolith](install.md) on the computer that holds your library.
 If you already have a server, [pair a browser](access.md#pair-a-browser)
-to open the library or [pair an app](clients.md#pair-an-app) to use it in a conversation.
+to open the library or [install a client](clients.md#install-a-client) to use it in your apps.
 
 ## Find or check a note
 

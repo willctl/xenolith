@@ -180,6 +180,7 @@ fn tools() -> Vec<Value> {
     }
     list
 }
+const INSTRUCTIONS: &str = "Parents call context_start once at startup with app and topic. Workers may omit space to search and read only this Git project on demand. Return findings to the parent. Include permission to read the project in delegated tasks. Skip startup and saves in workers. Parents should save durable repository decisions once with space project:current and search that space for project context. Keep private notes in machine memory.";
 impl Router {
     pub(super) fn new(parent: Remote) -> Self {
         Self { parent, client: String::new(), project: None, leases: vec![] }
@@ -213,7 +214,7 @@ impl Router {
         let result = match d["method"].as_str()? {
             "initialize" if self.client.is_empty() => {
                 self.client = p["clientInfo"]["name"].as_str()?.to_owned();
-                json!({"protocolVersion":p["protocolVersion"],"capabilities":{"tools":{}},"serverInfo":{"name":"xenolith","version":xenolith_core::VERSION},"instructions":"Parents call context_start once at startup with app and topic. Workers may omit space to search and read only this Git project on demand. Return findings to the parent. Include permission to read the project in delegated tasks. Skip startup and saves in workers. Parents should save durable repository decisions once with space project:current and search that space for project context. Keep private notes in machine memory."})
+                json!({"protocolVersion":p["protocolVersion"],"capabilities":{"tools":{}},"serverInfo":{"name":"xenolith","version":xenolith_core::VERSION},"instructions":format!("{INSTRUCTIONS}{}",super::ending(&self.parent).map(|n|format!(" {n}")).unwrap_or_default())})
             }
             "tools/list" => json!({"tools":tools()}),
             "ping" => json!({}),

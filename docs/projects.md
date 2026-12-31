@@ -6,6 +6,9 @@ They cannot add notes or read personal memory through that grant.
 
 ## Give workers automatic project access
 
+[Installing a client](clients.md#install-a-client) with this pairing sets up the
+plugin and its hooks. The rest of this section is for a manual setup.
+
 For a trusted Claude Code or Codex profile, open Settings and select
 `Connect an app`. Choose `Pair with automatic projects` once for that profile.
 For a separate worker account, [issue a project code](#give-a-subagent-project-access).
@@ -59,7 +62,8 @@ model processing. Workers never submit their transcript for this report.
 
 ## Use the Claude Code MCP connection
 
-This option requires Xenolith 2.7.0 or later on the client,
+[A client install](clients.md#install-a-client) sets this up for you. For a
+manual setup, this option requires Xenolith 2.7.0 or later on the client,
 an automatic project pairing and Claude Code with [MCP tool hooks](https://code.claude.com/docs/en/hooks#mcp-tool-hook-fields).
 Use it on a fresh Claude Code profile. Keep just one Xenolith plugin and one MCP
 registration. The standard plugin supports clients that need command hooks.
