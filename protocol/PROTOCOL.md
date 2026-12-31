@@ -44,7 +44,9 @@ changes completely.
 
 Before asking the user for context they may have given before (a project's
 details, a person, a preference, an earlier decision, where something lives),
-call `context_search` and read what it finds with `context_read`. The pages may use
+call `context_search` and read what it finds with `context_read`. A quote
+marked `[harbor#ports]` comes from `harbor#ports`, even when the result
+points to another section. The pages may use
 other words than the question: if a search misses, search again with names,
 the broader topic or what the answer would say, or pass such wordings in
 `queries` with the first search. Only ask if the shared context does not have it.

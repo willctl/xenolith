@@ -875,7 +875,7 @@ pub fn handle(app: &App, st: &State, req: &Request, method: &str, path: &str, qu
             let scope = param(query, "scope").filter(|s| ["all", "pages", "log", "notes"].contains(&s.as_str())).unwrap_or_else(|| "all".into());
             let limit = int_param(param(query, "limit"), 20, 1, 50);
             let date = |k: &str| param(query, k).filter(|d| DATE_RE.is_match(d));
-            let filters = xenolith_core::search::Filters { since: date("since"), until: date("until"), app: param(query, "app").filter(|a| !a.trim().is_empty()) };
+            let filters = xenolith_core::search::Filters { since: date("since"), until: date("until"), app: param(query, "app").filter(|a| !a.trim().is_empty()), cite_sections: false };
             let results: Vec<Value> =
                 if q.trim().is_empty() { vec![] } else { xenolith_core::search::search(wiki_dir, &q, &scope, limit, &filters).unwrap_or_default().iter().map(hit_json).collect() };
             json_reply(200, &json!({ "query": q, "terms": wiki::tokenize(&q), "results": results }))

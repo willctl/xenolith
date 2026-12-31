@@ -950,7 +950,8 @@ mod tests {
         let now_text = fs::read_to_string(w.join("pages/p.md")).unwrap();
         let b2 = "2026-10-03_10-00-02-000-222222";
         hold(&w, b2, &now_text, "Port 9443.", "Port 9443 (load balancer).");
-        fs::write(w.join("pages/p.md"), now_text.replace("# P\n", "# P\n\nIntro added by hand.\n")).unwrap();
+        let edited = now_text.replace("# P\n", "# P\n\nIntro added by hand.\n");
+        fs::write(w.join("pages/p.md"), &edited).unwrap();
         assert_eq!(list(&w)[0]["stale"], true);
         decide(&w, b2, 0, "approve", "owner").unwrap();
         let t = fs::read_to_string(w.join("pages/p.md")).unwrap();
@@ -975,6 +976,10 @@ mod tests {
         assert_eq!(decided.changes[0].decided_by.as_deref(), Some("owner"), "who decided is kept");
         let log = fs::read_to_string(w.join("log").join(&local_date(&now())[..4]).join(format!("{}.md", local_date(&now())))).unwrap();
         assert!(log.contains("Change approved: P [[p]]") && log.contains("Change rejected: P [[p]]") && log.contains("sent back to the curator"), "{log}");
+        assert!(matches!(undo(&w, b1, 0), Err(Error::Conflict(_))), "a later edit must survive");
+        assert_eq!(fs::read_to_string(w.join("pages/p.md")).unwrap(), t);
+        undo(&w, b2, 0).unwrap();
+        assert_eq!(fs::read_to_string(w.join("pages/p.md")).unwrap(), edited, "undo keeps the intervening edit");
         let _ = fs::remove_dir_all(&w);
     }
 

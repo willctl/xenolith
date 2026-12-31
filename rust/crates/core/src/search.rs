@@ -125,7 +125,7 @@ pub fn query_dates(query: &str) -> Vec<String> {
     out
 }
 
-/// Optional limits on what a search returns (context_search's since/until/app).
+/// Options for a search and its excerpts.
 #[derive(Clone, Debug, Default)]
 pub struct Filters {
     /// YYYY-MM-DD, inclusive: log entries and notes by their date, pages by when they were last updated.
@@ -133,6 +133,8 @@ pub struct Filters {
     pub until: Option<String>,
     /// Only log entries and notes from this app (pages have no app, so they are left out).
     pub app: Option<String>,
+    /// Name secondary read targets in MCP results. The window and session start use plain headings.
+    pub cite_sections: bool,
 }
 
 /// One searchable section.
@@ -155,6 +157,8 @@ struct Unit {
     over: bool,
 }
 
+const ANCHOR_LIMIT: usize = 80;
+
 /// A heading's anchor: lowercase letters and digits, words joined by hyphens.
 pub fn anchor(heading: &str) -> String {
     let mut out = String::new();
@@ -165,7 +169,29 @@ pub fn anchor(heading: &str) -> String {
             out.push('-');
         }
     }
-    out.trim_end_matches('-').chars().take(80).collect()
+    out.truncate(out.char_indices().nth(ANCHOR_LIMIT).map_or(out.len(), |(i, _)| i));
+    if out.ends_with('-') {
+        out.pop();
+    }
+    out
+}
+
+// A read normalizes the anchor again. Keep the duplicate suffix inside the same limit.
+fn unique_anchor(base: String, taken: impl Fn(&str) -> bool) -> String {
+    let base = if base.is_empty() { "section".to_owned() } else { base };
+    if !taken(&base) {
+        return base;
+    }
+    let mut n = 2;
+    loop {
+        let suffix = format!("-{n}");
+        let prefix = take_chars(&base, ANCHOR_LIMIT - suffix.len());
+        let candidate = format!("{}{suffix}", prefix.trim_end_matches('-'));
+        if !taken(&candidate) {
+            return candidate;
+        }
+        n += 1;
+    }
 }
 
 /// A page body as (anchor, heading, text): the intro, then each ## and ### section. Headings inside
@@ -180,13 +206,7 @@ pub fn page_sections(body: &str) -> Vec<(String, String, String)> {
         }
         if let Some(c) = H.captures(line).filter(|_| !fence) {
             let heading = c[2].trim().to_string();
-            let base = anchor(&heading);
-            let mut a = base.clone();
-            let mut n = 2;
-            while out.iter().any(|(x, _, _)| *x == a) {
-                a = format!("{base}-{n}");
-                n += 1;
-            }
+            let a = unique_anchor(anchor(&heading), |a| out.iter().any(|(x, ..)| x == a));
             out.push((a, heading, String::new()));
             continue;
         }
@@ -207,12 +227,7 @@ pub fn log_sections(text: &str) -> Vec<(String, String, String, String)> {
         if let Some(c) = E.captures(line) {
             let heading = format!("{}:{} · {} · {}", &c[1], &c[2], c[3].trim(), c[4].trim());
             let base = anchor(&format!("{}:{} {}", &c[1], &c[2], c[4].trim()));
-            let mut a = base.clone();
-            let mut n = 2;
-            while out.iter().any(|(x, _, _, _)| *x == a) {
-                a = format!("{base}-{n}");
-                n += 1;
-            }
+            let a = unique_anchor(base, |a| out.iter().any(|(x, ..)| x == a));
             out.push((a, heading, c[3].trim().to_string(), String::new()));
             continue;
         }
@@ -533,7 +548,7 @@ fn fuse(wiki_dir: &Path, s: &crate::embed::Settings, query: &str, qv: &[f32], al
 
 /// What a result shows of a file: up to three lines with the query's words, from its matching sections
 /// (the best first), else its summary, else how the section begins.
-fn lines_of(all: &[&Doc], sections: &[usize], words: &[String], past: bool) -> Vec<String> {
+fn lines_of(all: &[&Doc], sections: &[usize], words: &[String], past: bool, cite: bool) -> Vec<String> {
     let mut lines = vec![];
     let old = |i: usize| is_history(all[i].unit.kind, &all[i].unit.heading);
     // What used to be true is quoted when the past is asked about, or when nothing else matched.
@@ -542,7 +557,9 @@ fn lines_of(all: &[&Doc], sections: &[usize], words: &[String], past: bool) -> V
         if lines.len() >= 3 {
             break;
         }
-        lines.extend(snippets(&all[i].unit.heading, &all[i].unit.body, words, 3 - lines.len()));
+        let source = &all[i].unit;
+        let secondary = i != sections[0] && (!all[sections[0]].unit.section.is_empty() || old(i));
+        lines.extend(snippets(source, words, 3 - lines.len(), cite && secondary));
     }
     let Some(u) = sections.first().map(|&i| &all[i].unit).filter(|_| lines.is_empty()) else { return lines };
     if !u.summary.is_empty() {
@@ -562,10 +579,11 @@ fn passes(u: &Unit, f: &Filters) -> bool {
 }
 
 /// Lines of a section that contain a search word, under their heading, for the result list.
-fn snippets(heading: &str, body: &str, words: &[String], max: usize) -> Vec<String> {
+fn snippets(source: &Unit, words: &[String], max: usize, cite: bool) -> Vec<String> {
     static H: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^#{2,3}\s+(.+)$").unwrap());
     let mut out = Vec::new();
-    for line in body.split('\n') {
+    let heading = &source.heading;
+    for line in source.body.split('\n') {
         if line.trim().is_empty() || is_marker_line(line) || line.starts_with("sources: note:") || H.is_match(line) {
             continue;
         }
@@ -576,7 +594,19 @@ fn snippets(heading: &str, body: &str, words: &[String], max: usize) -> Vec<Stri
         let t = line.trim();
         let text = if t.chars().count() > 220 { format!("{}...", take_chars(t, 217)) } else { t.to_string() };
         let text = crate::life::mark_passed(&text);
-        out.push(if heading.is_empty() { text } else { format!("[{heading}] {text}") });
+        // The result header names the best section. Label the first quote from each other
+        // section with its indexed anchor (headings can repeat). Keep log attribution.
+        out.push(if cite && out.is_empty() {
+            match source.kind {
+                "log" => format!("[{}#{}] [{heading}] {text}", source.target, source.section),
+                _ if source.section.is_empty() => format!("[{}] {text}", source.target),
+                _ => format!("[{}#{}] {text}", source.target, source.section),
+            }
+        } else if heading.is_empty() {
+            text
+        } else {
+            format!("[{heading}] {text}")
+        });
         if out.len() >= max {
             break;
         }
@@ -777,7 +807,7 @@ fn search_in(wiki_dir: &Path, files: &[Docs], query: &str, limit: i64, filters: 
                 section: u.section.clone(),
                 heading: u.heading.clone(),
                 score,
-                snippets: lines_of(&all, &secs, &words, past),
+                snippets: lines_of(&all, &secs, &words, past, filters.cite_sections),
             }
         })
         .collect()
@@ -854,6 +884,11 @@ mod tests {
         let names: Vec<&str> = s.iter().map(|(a, ..)| a.as_str()).collect();
         assert_eq!(names, ["", "where-things-live", "ports", "where-things-live-2"]);
         assert!(s[1].2.contains("## not a heading"));
+        let long = "a".repeat(ANCHOR_LIMIT);
+        let text = format!("## {long}\nfirst\n## {long}\nsecond\n## !!!\nthird");
+        for (target, _, body) in page_sections(&text) {
+            assert_eq!(section_of("pages/test.md", &text, &target).unwrap().1, body);
+        }
         let l =
             log_sections("# 2026-10-03\n\n## 15:22 · codex · Filed X\n\nBody.\n\n- 15:23 · curator · Page updated: X [[x]]\n\n<!-- curator batch b -->\n\n## 16:00 · claude-code · Other\n\nMore.\n");
         assert_eq!(l.iter().map(|x| (x.0.as_str(), x.2.as_str())).collect::<Vec<_>>(), [("15-22-filed-x", "codex"), ("16-00-other", "claude-code")]);

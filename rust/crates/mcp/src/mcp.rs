@@ -476,7 +476,8 @@ pub fn call_tool(st: &State, ctx: &Ctx, name: &str, args: &Value) -> Value {
                 let query = s(args, "query");
                 let scope = opt_s(args, "scope").unwrap_or_else(|| "all".into());
                 let limit = args.get("limit").and_then(Value::as_i64).unwrap_or(8);
-                let filters = xenolith_core::search::Filters { since: opt_s(args, "since"), until: opt_s(args, "until"), app: opt_s(args, "app").filter(|a| !a.trim().is_empty()) };
+                let filters =
+                    xenolith_core::search::Filters { since: opt_s(args, "since"), until: opt_s(args, "until"), app: opt_s(args, "app").filter(|a| !a.trim().is_empty()), cite_sections: true };
                 // Other wordings searched with it and fused (at most 5, each clipped like a query).
                 let mut queries = vec![query.clone()];
                 for q in args.get("queries").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(|q| clip_str(q.trim(), 300)) {

@@ -145,6 +145,40 @@ describe('spaces', { timeout: 60_000 }, () => {
     }
   });
 
+  async function fileNotes(E) {
+    const run = spawn(...curatorCmd('--once'), { env: E.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let err = '';
+    run.stderr.on('data', (d) => (err += d));
+    const code = await new Promise((r) => run.on('exit', r));
+    assert.equal(code, 0, err);
+  }
+
+  test('a retry and a revised fact stay on one page in the right project', async () => {
+    const E = makeEnv();
+    const c = await connect(E.env);
+    const save = (space, port, key) => ok(c, 'context_log', {
+      app: 'codex', space, title: 'Listener changed', body: `Port ${port}`, pages: ['network'], idempotency_key: key,
+    });
+    const read = (space) => ok(c, 'context_read', { space, target: 'network' });
+    try {
+      const first = await save('project:atlas', 8443, 'turn-1');
+      await save('project:zephyr', 7443, 'turn-1');
+      await fileNotes(E);
+      const other = await read('project:zephyr');
+      assert.match(other, /Port 7443/);
+      const retry = await save('project:atlas', 8443, 'turn-1');
+      assert.equal(retry.match(/^Already saved as note (\S+)/)[1], first.match(/^Saved note (\S+)/)[1]);
+      await save('project:atlas', 9443, 'turn-2');
+      await fileNotes(E);
+      const updated = await read('project:atlas');
+      assert.deepEqual(updated.match(/Port \d+/g), ['Port 9443', 'Port 8443']);
+      assert.equal(await read('project:zephyr'), other);
+      assert.deepEqual(files(path.join(E.wikiDir, 'spaces', 'project', 'atlas', 'pages')), ['network.md']);
+    } finally {
+      await c.close();
+    }
+  });
+
   test("each space has its own curator: a space's notes become that space's pages", async () => {
     const E = makeEnv();
     const c = await connect(E.env);
@@ -154,11 +188,7 @@ describe('spaces', { timeout: 60_000 }, () => {
     } finally {
       await c.close();
     }
-    const run = spawn(...curatorCmd('--once'), { env: E.env, stdio: ['ignore', 'pipe', 'pipe'] });
-    let err = '';
-    run.stderr.on('data', (d) => (err += d));
-    const code = await new Promise((r) => run.on('exit', r));
-    assert.equal(code, 0, err);
+    await fileNotes(E);
     const atlas = path.join(E.wikiDir, 'spaces', 'project', 'atlas');
     assert.deepEqual(files(path.join(atlas, 'pages')), ['atlas-db.md']);
     assert.deepEqual(files(path.join(E.wikiDir, 'pages')), ['home-lab.md']);

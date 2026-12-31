@@ -551,6 +551,26 @@ describe('tokens over HTTP', { timeout: 60_000 }, () => {
     assert.match(start,/Read-only project project:atlas/);
     assert.doesNotMatch(start,/home lab|context_log/);
     assert.match(textOf(await rpc(toolCall('context_search',{query:'postgres'}))),/Atlas runs on Postgres/);
+    // Same slug in two spaces. A worker can follow each quote only in its assigned project.
+    const file = path.join(E.wikiDir, 'spaces', 'project', 'atlas', 'pages', 'routes.md');
+    const page = '---\ntitle: Routes\ntype: project\n---\n\nQuayside intro.\n\n## Quayside\nQuayside north.\n\n## Quayside!\nQuayside south.\n';
+    fs.writeFileSync(file, page);
+    fs.writeFileSync(path.join(E.wikiDir, 'pages', 'routes.md'), page.replaceAll('Quayside ', 'Private '));
+    const hits = textOf(await rpc(toolCall('context_search', { query: 'quayside', scope: 'pages' })));
+    assert.doesNotMatch(hits, /Private/);
+    const primary = hits.match(/read: "([^"]+)"/)[1];
+    const targets = new Set();
+    for (const [, label, quote] of hits.matchAll(/^   > (?:\[([^\]]+)\] )?(Quayside .+)$/gm)) {
+      const target = label?.startsWith('routes') ? label : primary;
+      targets.add(target);
+      const read = textOf(await rpc(toolCall('context_read', { target })));
+      assert.ok(read.includes(quote), `${target} should contain ${quote}`);
+      assert.doesNotMatch(read, /Private/);
+      assert.ok((await rpc(toolCall('context_read', { target, space: 'machine:local' }))).json.result.isError);
+    }
+    assert.deepEqual(targets, new Set(['routes', 'routes#quayside', 'routes#quayside-2']));
+    fs.writeFileSync(file, page.replace('## Quayside!', '## Renamed'));
+    assert.ok((await rpc(toolCall('context_read', { target: 'routes#quayside-2' }))).json.result.isError);
     const outside=await rpc(toolCall('context_search',{query:'home lab',space:'machine:local'}));
     assert.ok(outside.json.result.isError);
     assert.doesNotMatch(textOf(outside),/This machine has a home lab/);
