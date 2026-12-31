@@ -8,9 +8,10 @@ use std::sync::mpsc::sync_channel;
 use std::time::{Duration, Instant};
 use xenolith_core::text::hash_text;
 
-const HOOK: &str = "xenolith_pre_tool_use";
+pub(in crate::remote) const HOOK: &str = "xenolith_pre_tool_use";
 const PREFIX: &str = "mcp__plugin_xenolith_xenolith__";
-const TTL: Duration = Duration::from_secs(30);
+pub(in crate::remote) const TTL: Duration = Duration::from_secs(30);
+pub(in crate::remote) const MAX_PENDING: usize = 128;
 
 #[derive(Default)]
 struct Pending(HashMap<String, (Instant, String, Role)>);
@@ -42,7 +43,7 @@ impl Pending {
         let key = if worker { agent } else { session };
         let role = Role { worker, key: hash_text(key, 24), tree: hash_text(session, 24) };
         self.0.retain(|_, (t, _, _)| t.elapsed() < TTL);
-        if self.0.len() >= 128 || self.0.contains_key(id) {
+        if self.0.len() >= MAX_PENDING || self.0.contains_key(id) {
             return None;
         }
         self.0.insert(id.to_owned(), (Instant::now(), tool.to_owned(), role));
@@ -79,8 +80,7 @@ pub(in crate::remote) fn serve(remote: Remote, lines: crate::remote::Messages, c
         }
         Some(())
     });
-    for line in lines {
-        let d: Value = serde_json::from_str(&line.ok()?).ok()?;
+    for d in lines {
         let Some(id) = d.get("id") else { continue };
         let p = &d["params"];
         let mut caller = None;

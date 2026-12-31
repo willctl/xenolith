@@ -53,6 +53,18 @@ xenolith install
 Access lasts up to 30 days. In the last week, new conversations say so.
 Commands that manage a library, such as `xenolith spaces`, run on the server.
 
+### Open sessions during an update
+
+After `xenolith update`, the installed client picks up the new program on
+the next request. Claude Code finishes a pending hook and its tool call
+together. Codex and ChatGPT keep their project and worker access checks.
+The client repeats the connection handshake only. It never resends a save.
+
+If the new program cannot start, the client keeps the current connection
+and tries again on a later request. Reconnect once if the session started
+on a client without this feature. Changes to the pairing, plugin or hook
+definitions still need a reconnect or app restart.
+
 ### Windows apps with a client in WSL
 
 Use this when Xenolith should run in WSL and your apps run on Windows. In the

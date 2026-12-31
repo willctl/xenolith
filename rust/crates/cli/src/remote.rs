@@ -7,6 +7,7 @@ use std::process::{Command, Stdio};
 use xenolith_core::{embed, grants, paths::AppPaths, wiki};
 
 pub mod projects;
+mod refresh;
 
 /// The computer's own pairing. Claude Code and Codex use it, and so does every other app when it
 /// isn't an automatic project pairing.
@@ -290,12 +291,13 @@ fn ending(remote: &Remote) -> Option<String> {
     })
 }
 
-type Messages<'a> = &'a mut dyn Iterator<Item = std::io::Result<String>>;
+type Messages<'a> = &'a mut dyn Iterator<Item = Value>;
 
 /// One command for every app. Claude Code and Codex show who is calling, so they use the automatic
 /// project pairing. Any other app uses its own pairing, and without one it is refused.
 fn serve_app(claude_hooks: bool) -> Option<()> {
-    let mut lines = std::io::stdin().lock().lines();
+    let watch = refresh::Watch::new(claude_hooks);
+    let mut lines = std::io::stdin().lock().lines().filter(|line| !matches!(line, Ok(s) if s.trim().is_empty())).map_while(|line| serde_json::from_str::<Value>(&line.ok()?).ok());
     let Some(remote) = Remote::load() else {
         eprintln!("xenolith: missing or invalid remote profile");
         return None;
@@ -305,15 +307,14 @@ fn serve_app(claude_hooks: bool) -> Option<()> {
             eprintln!("xenolith: Claude MCP hooks require an automatic project profile");
             return None;
         }
-        return relay(remote, &mut lines);
+        return watch.serve(remote, &mut lines, relay);
     }
     // Claude can probe for a newer protocol before identifying itself. Answer locally
     // so the probe cannot select the general app grant or reach the hosted service.
-    let (first, hello) = loop {
-        let line = lines.next()?.ok()?;
-        let msg: Value = serde_json::from_str(&line).ok()?;
+    let hello = loop {
+        let msg = lines.next()?;
         match msg["method"].as_str()? {
-            "initialize" => break (line, msg),
+            "initialize" => break msg,
             "server/discover" => {
                 if let Some(id) = msg.get("id") {
                     writeln!(std::io::stdout().lock(), "{}", json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}})).ok()?;
@@ -322,20 +323,23 @@ fn serve_app(claude_hooks: bool) -> Option<()> {
             _ => return None,
         }
     };
-    let mut lines = std::iter::once(Ok(first)).chain(lines);
+    let mut lines = std::iter::once(hello.clone()).chain(lines);
     match hello["params"]["clientInfo"]["name"].as_str() {
-        Some("claude-code") => return projects::claude::serve(remote, &mut lines, !claude_hooks),
+        Some("claude-code") => return watch.serve(remote, &mut lines, |remote, lines| projects::claude::serve(remote, lines, !claude_hooks)),
         _ if claude_hooks => return None,
         Some("codex-mcp-client") => {}
         _ => {
             if let Some(app) = Remote::load_from(&AppPaths::current().config_dir, APPS) {
-                return relay(app, &mut lines);
+                return watch.serve(app, &mut lines, relay);
             }
         }
     }
+    watch.serve(remote, &mut lines, codex)
+}
+
+fn codex(remote: Remote, lines: Messages) -> Option<()> {
     let mut router = projects::Router::new(remote);
-    for line in lines {
-        let d: Value = serde_json::from_str(&line.ok()?).ok()?;
+    for d in lines {
         if d.get("id").is_some() {
             writeln!(std::io::stdout().lock(), "{}", router.answer(&d, None)).ok()?;
         }
@@ -345,12 +349,7 @@ fn serve_app(claude_hooks: bool) -> Option<()> {
 
 /// Passes an app's messages on with its grant.
 fn relay(mut remote: Remote, lines: Messages) -> Option<()> {
-    for line in lines {
-        let line = line.ok()?;
-        if line.trim().is_empty() {
-            continue;
-        }
-        let msg: Value = serde_json::from_str(&line).ok()?;
+    for msg in lines {
         let reply = match remote.interactive(&msg) {
             Ok(value) => value,
             Err(error) => {

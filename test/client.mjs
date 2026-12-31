@@ -4,11 +4,13 @@
 
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import https from 'node:https';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { buildIcons } from '../scripts/build-icons.mjs';
@@ -165,6 +167,105 @@ exit 0
     assert.match(run(['install', '--sandbox', sb]).stdout, /ok\s+Windows: Claude desktop MCP: already registered/);
     fs.rmSync(path.join(sb, 'claude-desktop-running'));
     fs.writeFileSync(desktop, saved);
+  });
+
+  test('open plugin connections follow client replacements without replaying a save', { timeout: 25_000 }, async () => {
+    const logs = path.join(dir, 'server/logs');
+    const saves = () => fs.readdirSync(logs).filter((name) => /^requests-.*\.jsonl$/.test(name))
+      .flatMap((name) => fs.readFileSync(path.join(logs, name), 'utf8').split('\n').filter(Boolean))
+      .map((line) => JSON.parse(line)).filter((entry) => entry.tool === 'context_log');
+    const before = saves().length;
+    // The installer replaces the executable by rename. Check the actual running
+    // image, even though both files come from the same build.
+    const update = (broken = false) => {
+      const fresh = program + '.next';
+      if (broken) fs.writeFileSync(fresh, '#!/bin/sh\nexec sleep 60\n', { mode: 0o755 });
+      else fs.copyFileSync(rustBin(), fresh);
+      fs.renameSync(fresh, program);
+    };
+    const session = async (name, check) => {
+      const app = spawn(program, ['serve'], { cwd: sb, env });
+      const closed = once(app, 'close');
+      const replies = createInterface({ input: app.stdout })[Symbol.asyncIterator]();
+      let id = 0;
+      const call = async (request) => {
+        app.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: ++id, ...request }) + '\n');
+        const { value } = await replies.next();
+        assert.ok(value, 'client closed the original pipe');
+        const response = JSON.parse(value);
+        assert.equal(response.id, id, 'one reply per call, no second handshake');
+        assert.ok(response.result, JSON.stringify(response.error));
+        return response.result;
+      };
+      const children = () => fs.readFileSync('/proc/' + app.pid + '/task/' + app.pid + '/children', 'utf8').trim().split(/\s+/).filter(Boolean);
+      const active = () => {
+        const ids = children();
+        assert.equal(ids.length, 1);
+        assert.equal(fs.statSync('/proc/' + ids[0] + '/exe').ino, fs.statSync(program).ino);
+        return ids[0];
+      };
+      try {
+        await call(hello(name));
+        app.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
+        await call({ method: 'ping' });
+        assert.deepEqual(children(), []);
+        await check(call, active, children);
+      } finally {
+        app.stdin.end();
+        const [status] = await closed;
+        assert.equal(status, 0);
+      }
+    };
+    await session('claude-code', async (call, active, children) => {
+      const event = { hook_event_name: 'PreToolUse', session_id: 's', agent_id: '', agent_type: '', tool_use_id: 'save', tool_name: 'mcp__plugin_xenolith_xenolith__context_log' };
+      const save = tool('context_log', { app: 'claude-code', title: 'First build', body: 'The build passed.' }, { 'claudecode/toolUseId': 'save' });
+      await call(tool('xenolith_pre_tool_use', event));
+      update();
+      assert.match((await call(save)).content[0].text, /^Saved note /);
+      assert.deepEqual(children(), [], 'finish the hook and its call on the old version');
+      assert.equal((await call(save)).isError, true, 'the grant was consumed');
+      const first = active();
+      await call(tool('xenolith_pre_tool_use', { ...event, agent_id: 'worker' }));
+      update();
+      assert.equal((await call(save)).isError, true, 'worker still cannot write');
+      await call({ method: 'ping' });
+      assert.notEqual(active(), first, 'replace the child instead of nesting bridges');
+    });
+    assert.equal(spawnSync('git', ['init', '--quiet', sb], { env }).status, 0);
+    await session('codex-mcp-client', async (call, active, children) => {
+      const parent = { thread_source: 'user', thread_id: 't', session_id: 't' };
+      const write = (meta) => tool('context_log', { app: 'codex', space: 'project:current', title: 'Second build', body: 'The second build passed.' }, { 'x-codex-turn-metadata': meta });
+      update(true);
+      await call({ method: 'ping' });
+      assert.deepEqual(children(), [], 'a stalled replacement leaves the connection usable');
+      update();
+      const saved = await call(write(parent));
+      const [, id] = saved.content[0].text.match(/^Saved note ([\w-]+)/);
+      active();
+      update();
+      const read = await call(tool('context_read', { space: 'project:current', target: 'note:' + id }, { 'x-codex-turn-metadata': parent }));
+      assert.match(read.content[0].text, /The second build passed/);
+      active();
+      assert.equal((await call(write({ ...parent, thread_source: 'subagent', thread_id: 'w', parent_thread_id: 't' }))).isError, true);
+      assert.equal((await call(write(undefined))).isError, true);
+    });
+    await session('claude-ai', async (call, active, children) => {
+      const profile = path.join(settings, 'remote-app.json');
+      const previous = fs.readFileSync(profile);
+      try {
+        assert.equal(run(['remote', 'connect', origin, '--app'], await code('append')).status, 0);
+        assert.ok(json(profile).token !== JSON.parse(previous).token);
+        update();
+        await call({ method: 'ping' });
+        assert.deepEqual(children(), [], 'the session cannot switch pairings');
+      } finally {
+        fs.writeFileSync(profile, previous);
+      }
+      update();
+      assert.ok(!(await call(tool('context_search', { query: 'build' }))).isError);
+      active();
+    });
+    assert.deepEqual(saves().slice(before).map((entry) => entry.app), ['claude-code', 'codex']);
   });
 
   test('doctor checks the server and every app, and a grant about to end is said', () => {

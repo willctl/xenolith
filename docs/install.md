@@ -116,8 +116,14 @@ Version 2.6.0 and earlier look for updates in a different repository and
 report that they are up to date. To move from one of them, run the
 [quick installer](../README.md#install) once. It keeps your settings and library.
 
-Restart connected apps to load the updated plugin. Updates keep your tool
-approval choice. If `xenolith doctor` reports a pending folder upgrade, preview it with `xenolith upgrade`. Back up the library before applying it with `xenolith upgrade --run`.
+[Paired clients](clients.md#open-sessions-during-an-update) can switch
+versions during a session. Restart apps to load changes to the plugin
+itself or to a local library's stdio server. Updates keep your tool
+approval choice.
+
+If `xenolith doctor` reports a pending folder upgrade, preview it with
+`xenolith upgrade`. Back up the library before applying it with
+`xenolith upgrade --run`.
 
 ## Uninstall
 
