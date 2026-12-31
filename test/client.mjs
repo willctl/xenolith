@@ -58,11 +58,12 @@ exit 0
   const install = (args = [], input = '') => spawnSync(rustBin(), ['install', '--sandbox', sb, ...args], { env, input, encoding: 'utf8', timeout: 60_000 });
   const run = (args, input = '') => spawnSync(program, args, { env, input, encoding: 'utf8', timeout: 20_000 });
   const doctor = () => { const r = run(['doctor', '--json', '--sandbox', sb]); return { status: r.status, ...JSON.parse(r.stdout) }; };
-  const ask = (name, ...messages) => {
-    const rows = [{ method: 'initialize', params: { clientInfo: { name }, protocolVersion: '2025-06-18', capabilities: {} } }, ...messages];
+  const exchange = (...rows) => {
     const r = run(['serve'], rows.map((m, id) => JSON.stringify({ jsonrpc: '2.0', id: id + 1, ...m })).join('\n') + '\n');
     return r.stdout.trim().split('\n').map((l) => JSON.parse(l)).sort((a, b) => a.id - b.id);
   };
+  const hello = (name) => ({ method: 'initialize', params: { clientInfo: { name }, protocolVersion: '2025-06-18', capabilities: {} } });
+  const ask = (name, ...messages) => exchange(hello(name), ...messages);
   const tool = (name, args, _meta) => ({ method: 'tools/call', params: { name, arguments: args, ...(_meta ? { _meta } : {}) } });
 
   before(async () => {
@@ -143,6 +144,15 @@ exit 0
     assert.match(broker.stderr, /token revoke tok_|token revoke \w+/);
     assert.equal(run(['remote', 'connect', origin, '--app'], await code('append')).status, 0);
     assert.ok(!ask('claude-ai', tool('context_search', { query: 'x' }))[1].result.isError);
+    // Newer Claude versions probe before identifying themselves. The desktop grant
+    // must not take the hook or let an unannounced call through.
+    const save = tool('context_log', { app: 'claude-code', title: 'Routing check', body: 'The fixture is ready.' }, { 'claudecode/toolUseId': 'c4' });
+    const announce = tool('xenolith_pre_tool_use', { ...event, tool_use_id: 'c4', tool_name: 'mcp__plugin_xenolith_xenolith__context_log' });
+    const [probe, , hook, allowed, blocked] = exchange({ method: 'server/discover' }, hello('claude-code'), announce, save, save);
+    assert.equal(probe.error.code, -32601);
+    assert.equal(hook.result.content[0].text, '{}');
+    assert.match(allowed.result.content[0].text, /^Saved note /);
+    assert.equal(blocked.result.isError, true);
     const r = run(['install', '--sandbox', sb]);
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.doesNotMatch(r.stdout, /no Claude desktop config folder/, 'Claude desktop is on the Windows side alone');

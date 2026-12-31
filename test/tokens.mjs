@@ -154,6 +154,7 @@ describe('tokens over HTTP', { timeout: 60_000 }, () => {
     assert.deepEqual(input, event);
     const rpc = (id, method, params) => JSON.stringify({ jsonrpc: '2.0', id, method, params });
     const messages = [
+      rpc(0, 'server/discover', {}),
       rpc(1, 'initialize', { clientInfo: { name: 'claude-code' }, protocolVersion: '2025-06-18' }),
       rpc(2, 'tools/list', {}),
       rpc(3, 'tools/call', { name: hook.tool, arguments: input }),
@@ -168,6 +169,7 @@ describe('tokens over HTTP', { timeout: 60_000 }, () => {
     const result = run();
     assert.equal(result.status, 0, result.stderr);
     const rows = result.stdout.trim().split('\n').map((line) => JSON.parse(line)).sort((a, b) => a.id - b.id);
+    assert.equal(rows.shift().error.code, -32601);
     assert.equal(rows.length, 4);
     assert.match(rows[0].result.instructions, /context_start/);
     assert.ok(rows[1].result.tools.every((t) => t.name !== hook.tool));

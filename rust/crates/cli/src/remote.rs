@@ -294,45 +294,53 @@ type Messages<'a> = &'a mut dyn Iterator<Item = std::io::Result<String>>;
 
 /// One command for every app. Claude Code and Codex show who is calling, so they use the automatic
 /// project pairing. Any other app uses its own pairing, and without one it is refused.
-fn serve_app() -> Option<()> {
+fn serve_app(claude_hooks: bool) -> Option<()> {
     let mut lines = std::io::stdin().lock().lines();
-    let Some(remote) = Remote::load().filter(|r| r.projects) else { return serve(false, &mut lines) };
-    let first = lines.next()?.ok()?;
-    let hello: Value = serde_json::from_str(&first).ok()?;
-    let mut lines = std::iter::once(Ok(first)).chain(lines);
-    match hello["params"]["clientInfo"]["name"].as_str() {
-        Some("claude-code") => projects::claude::serve(remote, &mut lines, true),
-        Some("codex-mcp-client") => serve(false, &mut lines),
-        _ => match Remote::load_from(&AppPaths::current().config_dir, APPS) {
-            Some(app) => relay(app, &mut lines),
-            None => serve(false, &mut lines),
-        },
-    }
-}
-
-fn serve(claude_hooks: bool, lines: Messages) -> Option<()> {
     let Some(remote) = Remote::load() else {
         eprintln!("xenolith: missing or invalid remote profile");
         return None;
     };
-    if claude_hooks {
-        if !remote.projects {
+    if !remote.projects {
+        if claude_hooks {
             eprintln!("xenolith: Claude MCP hooks require an automatic project profile");
             return None;
         }
-        return projects::claude::serve(remote, lines, false);
+        return relay(remote, &mut lines);
     }
-    if remote.projects {
-        let mut router = projects::Router::new(remote);
-        for line in lines {
-            let d: Value = serde_json::from_str(&line.ok()?).ok()?;
-            if d.get("id").is_some() {
-                writeln!(std::io::stdout().lock(), "{}", router.answer(&d, None)).ok()?;
+    // Claude can probe for a newer protocol before identifying itself. Answer locally
+    // so the probe cannot select the general app grant or reach the hosted service.
+    let (first, hello) = loop {
+        let line = lines.next()?.ok()?;
+        let msg: Value = serde_json::from_str(&line).ok()?;
+        match msg["method"].as_str()? {
+            "initialize" => break (line, msg),
+            "server/discover" => {
+                if let Some(id) = msg.get("id") {
+                    writeln!(std::io::stdout().lock(), "{}", json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}})).ok()?;
+                }
+            }
+            _ => return None,
+        }
+    };
+    let mut lines = std::iter::once(Ok(first)).chain(lines);
+    match hello["params"]["clientInfo"]["name"].as_str() {
+        Some("claude-code") => return projects::claude::serve(remote, &mut lines, !claude_hooks),
+        _ if claude_hooks => return None,
+        Some("codex-mcp-client") => {}
+        _ => {
+            if let Some(app) = Remote::load_from(&AppPaths::current().config_dir, APPS) {
+                return relay(app, &mut lines);
             }
         }
-        return Some(());
     }
-    relay(remote, lines)
+    let mut router = projects::Router::new(remote);
+    for line in lines {
+        let d: Value = serde_json::from_str(&line.ok()?).ok()?;
+        if d.get("id").is_some() {
+            writeln!(std::io::stdout().lock(), "{}", router.answer(&d, None)).ok()?;
+        }
+    }
+    Some(())
 }
 
 /// Passes an app's messages on with its grant.
@@ -398,8 +406,8 @@ pub fn run(args: &[String]) -> ! {
         ["connect", url] => connect(url, MAIN),
         ["connect", url, "--app"] => connect(url, APPS),
         ["configure", url] => configure(url),
-        ["serve"] => std::process::exit(i32::from(serve_app().is_none())),
-        ["serve", "--claude-hooks"] => std::process::exit(i32::from(serve(true, &mut std::io::stdin().lock().lines()).is_none())),
+        ["serve"] => std::process::exit(i32::from(serve_app(false).is_none())),
+        ["serve", "--claude-hooks"] => std::process::exit(i32::from(serve_app(true).is_none())),
         ["hook", "role"] => {
             let _ = projects::register();
             std::process::exit(0)
