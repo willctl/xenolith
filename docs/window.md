@@ -118,11 +118,11 @@ stay as recorded.
 Open History to see notes and page changes by day. Select an entry to
 read the text and follow links to the affected pages.
 
-In [source builds](install.md#where-to-find-a-build), filter Sessions by
-project, app, topic or saved title. Open a session to see up to 100 recent
-successful memory calls in order. The owner can inspect shortened search
-terms, match counts, pages read and saved titles. Follow a save to its
-note when the link is available. Worker calls omit the search terms.
+Filter Sessions by project, app, topic or saved title. Open a session to
+see up to 100 recent successful memory calls in order. The owner can
+inspect shortened search terms, match counts, pages read and saved titles.
+Follow a save to its note when the link is available. Worker calls omit
+the search terms.
 
 <details>
 <summary>Why a session may cover several chats</summary>

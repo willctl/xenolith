@@ -59,7 +59,7 @@ model processing. Workers never submit their transcript for this report.
 
 ## Use the Claude Code MCP connection
 
-This option requires a client built from source with `remote serve --claude-hooks`,
+This option requires Xenolith 2.7.0 or later on the client,
 an automatic project pairing and Claude Code with [MCP tool hooks](https://code.claude.com/docs/en/hooks#mcp-tool-hook-fields).
 Use it on a fresh Claude Code profile. Keep just one Xenolith plugin and one MCP
 registration. The standard plugin supports clients that need command hooks.

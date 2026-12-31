@@ -149,8 +149,7 @@ The limit starts at pairing. A restart never renews it. Reducing the
 limit caps existing sessions when the service starts again.
 
 By default access stays in the current tab and ends on server restart.
-In [source builds](install.md#where-to-find-a-build) with direct HTTPS,
-select `Stay signed in on this browser` on a trusted
+With direct HTTPS, select `Stay signed in on this browser` on a trusted
 device to keep access across restarts and upgrades. Settings shows the
 expiry in your chosen time zone. Browsers paired with a version that kept
 sessions only in memory need to pair once after the upgrade. Use a

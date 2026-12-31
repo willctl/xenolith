@@ -8,7 +8,7 @@ members = ["crates/core", "crates/mcp", "crates/cli", "crates/net", "crates/serv
 default-members = ["crates/core", "crates/mcp", "crates/cli", "crates/net", "crates/service"]
 
 [workspace.package]
-version = "2.6.0" # kept equal to package.json's version (scripts/build.mjs checks)
+version = "2.7.0" # kept equal to package.json's version (scripts/build.mjs checks)
 edition = "2024"
 # The shared crates and iroh require Rust 1.91.
 rust-version = "1.91"

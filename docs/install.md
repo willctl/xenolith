@@ -8,13 +8,12 @@ A computer that only needs access to a server can [pair as a client](clients.md#
 
 | Platform | Published build | Archive label |
 | --- | --- | --- |
-| Windows x64 | [2.6.0](https://github.com/willctl/xenonet/releases/tag/xenolith-v2.6.0) | `win32-x64` |
-| Linux x64 | [2.6.0](https://github.com/willctl/xenonet/releases/tag/xenolith-v2.6.0) | `linux-x64` |
-| Apple silicon or Intel Mac | [2.5.0](https://github.com/willctl/xenonet/releases/tag/xenolith-v2.5.0) | `darwin-arm64` or `darwin-x64` |
+| Windows x64 | [2.7.0](https://github.com/willctl/xenolith/releases/tag/xenolith-v2.7.0) | `win32-x64` |
+| Linux x64 | [2.7.0](https://github.com/willctl/xenolith/releases/tag/xenolith-v2.7.0) | `linux-x64` |
+| Apple silicon or Intel Mac | [2.7.0](https://github.com/willctl/xenolith/releases/tag/xenolith-v2.7.0) | `darwin-arm64` or `darwin-x64` |
 
-These guides describe the source on `main`. For session details, remembered
-browser sign-ins and the optional Claude Code MCP hook, use a
-[build from source](development.md#build-and-check).
+These guides describe the source on `main`, which can be ahead of the
+latest release. You can also [build from source](development.md#build-and-check).
 
 ## Install from an archive
 
@@ -109,6 +108,10 @@ commands before replacing the runtime.
 | Install it and keep the current settings | `xenolith update` |
 | Check app connections | `xenolith doctor` |
 | Reconnect apps after a configuration change | `xenolith update --reinstall` |
+
+Version 2.6.0 and earlier look for updates in a different repository and
+report that they are up to date. To move from one of them, run the
+[quick installer](../README.md#install) once. It keeps your settings and library.
 
 Restart connected apps to load the updated plugin. Updates keep your tool
 approval choice. If `xenolith doctor` reports a pending folder upgrade, preview it with `xenolith upgrade`. Back up the library before applying it with `xenolith upgrade --run`.
