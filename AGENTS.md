@@ -13,7 +13,8 @@ and verify claims against the implementation.
 - Keep examples and fixtures synthetic. Use an isolated `XENOLITH_HOME` and
   `XENOLITH_DIR` for tests. Keep credentials, host details and real memory out
   of Git, screenshots and test output.
-- Xenolith runs independently. Import only shared crates from the pinned XenoLib revision.
+- Keep Xenolith independent. When XenoNet can use the same code, consider
+  putting it in XenoLib. Import shared crates from the pinned revision.
   Keep networking dependencies in `net` and `service`. Preserve the
   [Markdown format](FORMAT.md) and the installed hook commands.
 - Treat library files and model output as untrusted. Preserve authentication,

@@ -1,8 +1,10 @@
+mod revisions;
 mod sessions;
 use crate::{
     icons::icon,
     markdown::{esc, render, snippet},
 };
+pub use revisions::revision;
 use serde_json::{Value as V, json};
 pub use sessions::session_detail;
 use std::fmt::Write;
@@ -116,7 +118,7 @@ pub fn chrome() -> String {
 pub fn tabs(route: &str, status: &V) -> String {
     let count = [&status["queue"]["pending"], &status["queue"]["dead"], &status["held"]].iter().filter_map(|n| n.as_u64()).sum::<u64>();
     let group = match route {
-        "page" => "pages",
+        "page" | "changes" => "pages",
         "day" => "activity",
         "note" => "inbox",
         r => r,
@@ -210,9 +212,8 @@ pub fn detail(p: &V, list: &[V], note: bool) -> String {
     } else {
         h += &format!("<div class=\"page-meta\">Updated {} {} · {} words", date(&p["updated"]), e(&p["updatedBy"]), e(&p["words"]));
         let n = arr(&p["history"]).len();
-        if n > 0 {
-            h += &format!(" · {n} earlier versions");
-        }
+        let label = if n == 0 { "Page source".into() } else { format!("Page history <b>{}</b>", n + 1) };
+        h += &format!(r##"<a class="change-link" href="#/changes/{}">{} {label}</a>"##, e(&p["slug"]), icon("revisions"));
         h += "</div>";
     }
     let body = s(&p["body"]);

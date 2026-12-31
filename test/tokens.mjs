@@ -253,6 +253,7 @@ describe('tokens over HTTP', { timeout: 60_000 }, () => {
       assert.equal(saved.url,origin+'/mcp');
       const bearer={Authorization:'Bearer '+saved.token,Accept:'application/json, text/event-stream'};
       assert.equal((await api('/api/pages',bearer)).status,403);
+      assert.equal((await api('/api/revision?slug=alpha',bearer)).status,403);
       assert.equal((await api('/mcp',bearer,{jsonrpc:'2.0',method:'tools/list',id:1})).status,200);
       assert.equal((await api('/api/disconnect',auth,{})).status,200);
       assert.equal((await api('/api/pages',auth)).status,401);

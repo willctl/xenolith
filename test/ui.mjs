@@ -5,6 +5,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawn, execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -76,7 +77,7 @@ describe('the /ui and /api endpoints', { timeout: 60_000 }, () => {
 
   test('no implicit loopback access, single-use browser pairing and logout', async () => {
     const anon = {signed:false, headers:{'X-Xenolith':'ui'}};
-    for(const url of ['/status','/health','/api/pages','/api/status','/api/held']){
+    for(const url of ['/status','/health','/api/pages','/api/status','/api/held','/api/revision?slug=alpha']){
       assert.equal((await req('GET',url,anon)).status,401,url);
       assert.equal((await req('GET',url,{headers:{'X-Xenolith-Owner':'wrong'}})).status,401);
     }
@@ -90,10 +91,12 @@ describe('the /ui and /api endpoints', { timeout: 60_000 }, () => {
     const session=attempts.find(r=>r.status===200).json.session;
     const browser={signed:false,headers:{'X-Xenolith-Session':session,'X-Xenolith':'ui'}};
     assert.equal((await req('GET','/api/pages',browser)).status,200);
+    assert.equal((await req('GET','/api/revision?slug=alpha',browser)).status,200);
     assert.equal((await req('POST','/api/pair',browser)).status,403);
     assert.equal((await req('POST','/mcp',browser)).status,401);
     assert.equal((await req('POST','/api/disconnect',browser)).status,200);
     assert.equal((await req('GET','/api/pages',browser)).status,401);
+    assert.equal((await req('GET','/api/revision?slug=alpha',browser)).status,401);
   });
 
   test('stdio requires enrollment and rejects a missing or replaced key', () => {
@@ -224,5 +227,68 @@ describe('the /ui and /api endpoints', { timeout: 60_000 }, () => {
     assert.equal((await req('GET', '/api/status')).json.curator.paused, true);
     assert.deepEqual((await req('POST', '/api/curator', { headers: { 'X-Xenolith': 'ui' }, body: { paused: false } })).json, { paused: false });
     assert.ok(!fs.existsSync(path.join(wikiDir, '.curator', 'paused')));
+  });
+
+  test('page history follows verified edits across maintenance and stops at gaps', async () => {
+    const slug = 'harbor';
+    const url = '/api/revision?slug=harbor';
+    const revision = async (id = '') => (await req('GET', url + '&id=' + id)).json;
+    const hash = text => createHash('sha256').update(text).digest('hex').slice(0, 16);
+    const save = (rel, data) => {
+      const file = path.join(wikiDir, rel);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, typeof data === 'string' ? data : JSON.stringify(data));
+    };
+    const stamp = i => '2026-10-04_08-00-0' + i + '-000-' + String(i).repeat(6);
+    const history = i => '.history/pages/harbor/' + stamp(i) + '.md';
+    const ids = [4, 5, 6].map(stamp);
+    const texts = ['Port 8080', 'Port 8443', 'Port 8443 with TLS', 'HTTPS on 8443'];
+    const page = 'pages/harbor.md';
+    save(page, texts[3]);
+    for (let i = 1; i <= 3; i++) save(history(i), texts[i - 1]);
+    const direct = { slug, history: history(1), baseHash: hash(texts[0]), newHash: hash(texts[1]), reason: 'Moved the endpoint' };
+    const audit = (id, change, batch = stamp(1)) => {
+      const text = '# Source ' + id.slice(-1) + '\n\nPrivate note body';
+      save('.curator/done/2026/10/' + id + '.md', text);
+      save('.curator/audit/2026/10/' + id + '.json', { id, batch, batchNotes: ids, note: { hash: hash(text) }, changes: [change] });
+    };
+    audit(ids[0], direct);
+    audit(ids[1], direct);
+    audit(ids[2], { ...direct, slug: 'other' });
+    const held = (i, kind, decision) => {
+      const batch = stamp(i);
+      const write = { slug, title: 'Harbor', action: 'patch', rel: page, newHash: 'proposal', text: 'Unapplied draft', noteIds: [], reason: 'Recorded reason' };
+      const change = { write, reasons: [], notes: [], op: { slug }, kind, status: 'approved',
+        replaced: history(i), replacedHash: hash(texts[i - 1]), appliedHash: hash(texts[i]), ...decision };
+      save('.curator/held/done/' + batch + '.json', { v: 1, batch, at: '', changes: [change] });
+    };
+    held(2, 'ripple', { decidedBy: 'cli' });
+    held(3, 'lint', { auto: true });
+    const latest = await revision();
+    assert.equal(latest.record.decision, 'auto');
+    assert.deepEqual(latest.record.sources, []);
+    assert.deepEqual(latest.earlier, { id: latest.versions[2].id, steps: 2, count: 2 });
+    assert.doesNotMatch(JSON.stringify(latest), /Private note body|Unapplied draft|\.history|Moved the endpoint/);
+    assert.equal((await revision(latest.versions[1].id)).record.decision, 'cli');
+    const edit = await revision(latest.earlier.id);
+    assert.deepEqual(edit.record.sources.map(n => n.id), ids.slice(0, 2));
+    assert.doesNotMatch(JSON.stringify(edit), /Private note body/);
+    assert.deepEqual(edit.diff.filter(row => row && row[0] !== ' '), [['-', texts[0]], ['+', texts[1]]]);
+    audit(stamp(7), { slug, history: null, baseHash: null, newHash: hash(texts[0]) }, stamp(0));
+    assert.equal((await revision('first')).record.sources[0].id, stamp(7));
+    held(2, '', { decidedBy: 'owner', write: { slug, title: slug, action: 'patch', rel: page, newHash: 'draft', text: '', noteIds: [stamp(8)], reason: 'Approved edit' } });
+    audit(stamp(8), { slug, held: true }, stamp(2));
+    assert.equal((await revision(latest.versions[1].id)).record.decision, 'window');
+    save('.curator/done/2026/10/' + stamp(8) + '.md', 'Redacted');
+    assert.equal((await revision()).earlier, null);
+    audit(ids[1], direct, stamp(9));
+    assert.equal((await revision(latest.earlier.id)).record, null, 'ambiguous batches');
+    save(history(3), 'Edited after filing');
+    assert.equal((await revision()).record, null);
+    assert.equal((await req('GET', url + '&id=../alpha.md')).status, 404);
+    assert.equal((await req('GET', url + '&space=machine:other')).status, 400);
+    assert.equal((await req('GET', '/api/revision?slug=..%2Fx')).status, 400);
+    fs.unlinkSync(path.join(wikiDir, page));
+    assert.equal((await req('GET', url)).status, 404);
   });
 });

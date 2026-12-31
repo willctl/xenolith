@@ -860,6 +860,21 @@ pub fn handle(app: &App, st: &State, req: &Request, method: &str, path: &str, qu
             pages.sort_by_key(|p| std::cmp::Reverse(p.time));
             json_reply(200, &json!({ "pages": pages.iter().map(page_summary).collect::<Vec<_>>() }))
         }
+        "/api/revision" => {
+            // The window reads the same local space as /api/page. Never accept a directory or file.
+            if !matches!(caller, Caller::Owner(_)) {
+                return json_reply(403, &json!({"error":"Only the owner can view page changes."}));
+            }
+            let slug = param(query, "slug").unwrap_or_default();
+            if !SLUG_RE.is_match(&slug) || param(query, "space").is_some() {
+                return json_reply(400, &json!({"error":"Choose a page in this library."}));
+            }
+            let id = param(query, "id").unwrap_or_default();
+            match held::revisions::detail(wiki_dir, &slug, &page_history(wiki_dir, &slug), &id) {
+                Some(data) => json_reply(200, &data),
+                None => json_reply(404, &json!({"error":"This version is no longer available."})),
+            }
+        }
         "/api/page" => {
             let slug = param(query, "slug").unwrap_or_default();
             if !SLUG_RE.is_match(&slug) {

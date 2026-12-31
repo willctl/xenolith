@@ -15,6 +15,21 @@ fn page_and_search_never_make_controls_from_user_text() {
 }
 
 #[test]
+fn revision_text_is_inert_and_earlier_sources_stay_separate() {
+    let data = json!({"slug":"harbor","title":"<script>","index":0,"versions":[{"id":"a"},{"id":"first"}],
+        "record":{"kind":"lint","decision":"auto","reason":"<button>"},
+        "diff":[["-","<img>"],["+","<a>"],null,[" ","kept"]],"earlier":{"steps":1,"id":"first","count":2}});
+    let html = revision(&data);
+    assert!(html.contains("Approved automatically") && html.contains("#/changes/harbor/first"));
+    assert!(html.contains("&lt;img&gt;") && html.contains("&lt;a&gt;") && html.contains("<hr>"));
+    assert!(!html.contains("<script>") && !html.contains("<button>") && !html.contains("source-note"));
+    let first = revision(&json!({"slug":"harbor","index":0,"versions":[{"id":"first"}],"original":"<img>",
+        "record":{"kind":"notes","decision":"filed","sources":[{"id":"n","title":"<button>"}]}}));
+    assert!(first.contains("#/note/n") && first.contains("&lt;button&gt;") && first.contains("&lt;img&gt;"));
+    assert!(!first.contains("What changed"));
+}
+
+#[test]
 fn read_only_inbox_can_review_but_not_approve() {
     let held = json!({"changes":[{"batch":"a","index":0,"title":"Update","diff":[["+","<img>"]]}],"forget":[{"batch":"b","index":1,"text":"old text","matches":2}]});
     for owner in [true, false] {

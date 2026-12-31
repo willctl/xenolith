@@ -98,7 +98,16 @@ also rejects questions it flags as containing a secret.
 
 ## Library and page links
 
-Open a page to see its Markdown, inbound links and previous versions.
+Open a page to see its Markdown and inbound links. Choose **Page history**
+to compare versions. On a page with one version, choose **Page source**.
+Only the owner can open this view.
+
+The comparison shows the text and page details that changed. Below it,
+check the recorded reason and open the notes behind that edit. After a
+cleanup or related correction, a shortcut can take you back up to two
+versions to an edit with sources. Those notes belong to the earlier edit.
+If the records or saved copies don’t match, the window shows *Source unavailable*.
+
 Right-click its title to copy a link such as `xenolith://page/weekend-studio`.
 Paste it into search and press Enter. The window also accepts
 `xenolith::/page/weekend-studio` and `xenolith://machine/local/pages/weekend-studio`.

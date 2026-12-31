@@ -2416,3 +2416,59 @@ body {
 .browser-access > div { display:flex; align-items:center; gap:10px; color:var(--accent-text); }
 .browser-access h3 { margin:0; }
 .browser-access p:first-of-type { font:13px/1.65 var(--mono); color:var(--accent-2); }
+
+/* Page changes */
+.change-link,.revision a,.rev-bar,.rev-bar summary,.revision header,.rev-diff > div { display:flex; align-items:center; gap:9px; }
+.page-meta { align-items:center; }
+.change-link,.revision a { color:var(--accent-text); text-decoration:none; }
+.change-link b { padding:1px 7px; background:var(--accent-text); color:var(--bg); border-radius:9px; font:500 11px var(--mono); }
+.revision { max-width:52rem; margin:auto; }
+.rev-original { margin:20px 0; }
+.rev-original summary { color:var(--accent-text); cursor:pointer; }
+.rev-original article { margin-top:12px; padding:0 16px; border:1px solid var(--border); border-radius:var(--radius); background:var(--surface); }
+.rev-original .wikilink.missing { color:var(--accent-text); }
+.rev-bar { justify-content:space-between; margin-bottom:20px; }
+.rev-bar details { position:relative; flex:none; }
+.rev-bar summary,.rev-bar nav { background:var(--surface-2); border:1px solid var(--border-strong); border-radius:9px; }
+.rev-bar summary { padding:8px 11px; font-size:13px; cursor:pointer; list-style:none; }
+.rev-bar nav { position:absolute; z-index:2; right:0; top:calc(100% + 6px); padding:12px; max-height:45vh; overflow:auto; box-shadow:0 14px 35px #000a; }
+.rev-bar nav a { padding:8px; white-space:nowrap; border-radius:6px; color:var(--text-2); font:12px var(--mono); }
+.rev-bar nav b { width:3ch; text-align:center; color:var(--muted); }
+.rev-bar nav [aria-current],.rev-bar nav a:hover,.rev-bar summary:hover { background:var(--accent-soft); color:var(--accent-text); }
+.revision header { gap:14px; flex-wrap:wrap; margin:16px 0 20px; }
+.rev-symbol { display:grid; place-items:center; width:46px; height:46px; border:1px solid #70ffcf40; border-radius:14px; color:var(--accent-text); background:radial-gradient(circle,#16423a,#0c201f); }
+.rev-symbol svg { width:24px; height:24px; }
+.revision small { display:block; color:#a4b8c6; font-size:12px; font-weight:500; }
+.revision h1 { margin:2px 0 0; font:600 24px/1.2 var(--font-display); }
+.revision header span { margin-left:auto; color:#a9e6f5; border:1px solid #65daff38; background:#65daff0b; border-radius:16px; padding:5px 12px; font-size:12px; }
+.rev-diff { background:#091016; border:1px solid var(--border); border-radius:12px; overflow:hidden; padding-bottom:10px; }
+.rev-diff > div:first-child { padding:12px 17px; background:#101a22; border-bottom:1px solid var(--border); margin-bottom:10px; }
+.rev-diff strong { margin-right:auto; }
+.rev-diff .ins,.rev-diff .del { background:var(--ok-soft); color:var(--accent-text); }
+.rev-diff .del { background:var(--bad-soft); color:#ffa3ae; }
+.rev-diff span { padding:2px 7px; border-radius:6px; font:500 12px var(--mono); }
+.rev-diff > div:not(:first-child) { align-items:baseline; padding:5px 16px; font:13px/1.65 var(--mono); color:var(--muted); }
+.rev-diff > div:is(.ins,.del):not(:first-child) { color:inherit; }
+.rev-diff b { min-width:1.5ch; color:var(--accent-text); }
+.rev-diff .del b { color:#ffa3ae; }
+.rev-diff code { white-space:pre-wrap; font:inherit; background:none; padding:0; color:inherit; }
+.rev-diff hr { border:none; border-top:1px dashed var(--border-strong); margin:10px 18px; }
+.rev-diff p { margin:12px 18px; }
+.rev-reason { margin:20px 0; border-left:2px solid #498a83; padding-left:14px; }
+.rev-reason p { font-size:15px; margin:4px 0; line-height:1.55; }
+.revision :is(.source-note,.earlier) { border:1px solid var(--border); padding:12px 15px; gap:12px; background:var(--surface); border-radius:10px; margin:8px 0; transition:background .18s,border-color .18s; }
+.source-note strong { color:var(--text); }
+.source-note span { margin-left:auto; color:var(--text-2); font-size:12px; }
+.revision .earlier { background:linear-gradient(105deg,#0e2423,#0b151d); }
+.earlier span { margin-right:auto; font-weight:600; }
+.revision :is(.source-note,.earlier):hover { background:#102824; border-color:#56dfae87; }
+@media(max-width:560px) {
+  .revision header span { margin-left:0; }
+  .revision header { gap:10px; }
+  .revision h1 { font-size:21px; }
+  .rev-bar summary { gap:5px; padding:8px; }
+}
+@media(prefers-reduced-motion:no-preference) {
+  .revision :is(.rev-diff,.rev-reason,.earlier,.source-note,.rev-bar nav) { animation:section-in .24s var(--ease) backwards; }
+  .revision :is(.earlier,.source-note) { animation-delay:.08s; }
+}

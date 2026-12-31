@@ -344,6 +344,10 @@ async fn load(route: &str, arg: &str, query: &str, filter: &str, owner: bool) ->
         }
         return Ok(html);
     }
+    if route == "changes" {
+        let (slug, id) = arg.split_once('/').unwrap_or((arg, ""));
+        return Ok(views::revision(&get(&format!("revision?slug={}&id={}", enc(slug), enc(id))).await?));
+    }
     if route == "activity" && matches!(filter, "sessions" | "review") {
         if let Some(id) = arg.strip_prefix("sessions/") {
             let detail = get(&format!("reflection?session={}", enc(id))).await?;
@@ -424,7 +428,7 @@ async fn poll(force: bool) {
     if changed || force {
         INDEX.replace(None);
     }
-    if force || (!st.is_null() && changed && input("search").is_empty()) {
+    if force || (!st.is_null() && changed && current != "changes" && input("search").is_empty()) {
         refresh(!force)
     }
     if !force {
