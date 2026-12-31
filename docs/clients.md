@@ -15,7 +15,7 @@ pairing commands, use [manual setup](#manual-setup-and-server-configuration).
 
 A client uses the library on your server. It gets the `xenolith` program, a
 pairing and the plugins for its apps. It has no library, service or tray.
-Client installs need a release later than 2.7.0.
+Client installs need Xenolith 2.8.0 or later on the client.
 
 1. In an authenticated window on the server, open Settings, select
    `Connect an app` and choose `Pair with automatic projects`. For a computer
