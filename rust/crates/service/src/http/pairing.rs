@@ -30,7 +30,7 @@ fn cookie(value: &str, seconds: u64) -> String {
 
 // A cookie is ambient authority. Require the window's non-simple header even
 // for reads. Only use it on the direct HTTPS listener, never for MCP.
-pub(super) fn credential(req: &Request) -> Option<String> {
+fn credential(req: &Request) -> Option<String> {
     if let Some(key) = req.header("x-xenolith-session") {
         return Some(key);
     }
@@ -53,6 +53,23 @@ fn browser_limits() {
     }
 }
 
+/// Called only for authenticated browser or local owner POSTs. The initial
+/// code exchange stays before the owner check in the HTTP dispatcher.
+pub(super) fn owner_post(app: &super::App, req: &Request, path: &str) -> Option<Reply> {
+    match path {
+        "/api/pair" if req.header("x-xenolith").is_some_and(|x| matches!(x.as_str(), "ui" | "cli")) => {
+            if req.header(owner::HEADER).is_none() {
+                return Some(Reply::json(403, &json!({"error":"Use the tray or terminal to pair a device."})));
+            }
+            Some(app.pairing.issue(app))
+        }
+        "/api/pair-client" if req.header("x-xenolith").as_deref() == Some("ui") => Some(app.pairing.client_code(app, req)),
+        "/api/disconnect-all" if req.header("x-xenolith").as_deref() == Some("ui") => Some(app.pairing.disconnect_all(req)),
+        "/api/disconnect" if req.header("x-xenolith").as_deref() == Some("ui") => Some(app.pairing.disconnect(req, &credential(req)?)),
+        _ => None,
+    }
+}
+
 impl Pairs {
     pub(super) fn new(browsers: owner::browsers::Browsers) -> Self {
         Self { browsers: Mutex::new(browsers), ..Self::default() }
@@ -60,7 +77,7 @@ impl Pairs {
     pub(super) fn persistent(&self) -> bool {
         self.browsers.lock().unwrap().persistent()
     }
-    pub(super) fn disconnect_all(&self, req: &Request) -> Reply {
+    fn disconnect_all(&self, req: &Request) -> Reply {
         let mut pending = self.code.lock().unwrap();
         let mut browsers = self.browsers.lock().unwrap();
         if !browsers.persistent() || browsers.revoke_all().is_err() {
@@ -71,7 +88,7 @@ impl Pairs {
         if req.https.is_some() { reply.with("Set-Cookie", &cookie("", 0)) } else { reply }
     }
 
-    pub(super) fn client_code(&self, app: &super::App, req: &Request) -> Reply {
+    fn client_code(&self, app: &super::App, req: &Request) -> Reply {
         let body = req.body().ok().and_then(|b| serde_json::from_slice::<Value>(b).ok()).unwrap_or_default();
         let mut project = None;
         let append = match body["access"].as_str() {
@@ -150,13 +167,13 @@ impl Pairs {
         audit::best_effort(&paths, "token", "owner", vec![("subject", json!(subject)), ("level", json!(level)), ("revocation", json!(revocation))]);
         Reply::json(200, &json!({"jsonrpc":"2.0","id":1,"result":{"token":token,"id":rec.id,"projects":broker,"worker":worker,"expiresAt":expires}}))
     }
-    pub(super) fn issue(&self, app: &super::App) -> Reply {
+    fn issue(&self, app: &super::App) -> Reply {
         let Ok(mut code) = owner::secret() else { return unavailable() };
         code.truncate(32);
         *self.code.lock().unwrap() = Some((code.clone(), Instant::now() + Duration::from_secs(300)));
         Reply::json(200, &json!({"code":code,"url":format!("{}/ui/",app.https_url.clone().unwrap_or_else(||format!("http://127.0.0.1:{}",app.port)))}))
     }
-    pub(super) fn disconnect(&self, req: &Request, key: &str) -> Reply {
+    fn disconnect(&self, req: &Request, key: &str) -> Reply {
         if self.browsers.lock().unwrap().revoke(key).is_err() {
             return revoke_error();
         }

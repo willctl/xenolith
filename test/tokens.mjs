@@ -252,10 +252,19 @@ describe('tokens over HTTP', { timeout: 60_000 }, () => {
       const saved=JSON.parse(fs.readFileSync(path.join(profile,'remote.json')));
       assert.equal(saved.url,origin+'/mcp');
       const bearer={Authorization:'Bearer '+saved.token,Accept:'application/json, text/event-stream'};
+      // A paired owner can reach validation. A client grant cannot act as a browser.
+      const decisions=['/api/settings','/api/held','/api/revert','/api/models'];
+      for(const route of decisions){
+        assert.equal((await api(route,auth,{})).status,route==='/api/revert'?404:400,route);
+        assert.equal((await api(route,bearer,{})).status,403,route);
+        assert.equal((await api(route,{...auth,'X-Forwarded-For':host},{})).status,403,route);
+        assert.equal((await api(route,{...auth,'X-Xenolith':''},{})).status,403,route);
+      }
       assert.equal((await api('/api/pages',bearer)).status,403);
       assert.equal((await api('/api/revision?slug=alpha',bearer)).status,403);
       assert.equal((await api('/mcp',bearer,{jsonrpc:'2.0',method:'tools/list',id:1})).status,200);
       assert.equal((await api('/api/disconnect',auth,{})).status,200);
+      for(const route of decisions) assert.equal((await api(route,auth,{})).status,401,route);
       assert.equal((await api('/api/pages',auth)).status,401);
       assert.equal(paired.cookies,undefined);
       assert.equal((await api('/api/pages')).json.browserSessionHours,336);

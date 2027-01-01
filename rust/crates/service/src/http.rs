@@ -739,25 +739,11 @@ fn handle(app: &App, req: &Request, entry: &mut Entry) -> Reply {
         }
         return Reply::json(401, &json!({"error":"Sign in to Xenolith.","browserSessionHours":pairing::hours(&app.state.read().unwrap().config)}));
     }
-    if browser && method == "POST" && path == "/api/pair-client" && req.header("x-xenolith").as_deref() == Some("ui") {
-        return app.pairing.client_code(app, req);
-    }
-    if browser && method == "POST" && path == "/api/pair" && req.header("x-xenolith").is_some_and(|x| matches!(x.as_str(), "ui" | "cli")) {
-        if req.header(owner::HEADER).is_none() {
-            return Reply::json(403, &json!({"error":"Use the tray or terminal to pair a device."}));
-        }
-        return app.pairing.issue(app);
-    }
-    if browser && method == "POST" && path == "/api/disconnect-all" && req.header("x-xenolith").as_deref() == Some("ui") {
-        return app.pairing.disconnect_all(req);
-    }
-    if browser
+    if owner_ok
         && method == "POST"
-        && path == "/api/disconnect"
-        && req.header("x-xenolith").as_deref() == Some("ui")
-        && let Some(key) = pairing::credential(req)
+        && let Some(reply) = pairing::owner_post(app, req, &path)
     {
-        return app.pairing.disconnect(req, &key);
+        return reply;
     }
     if path == "/health" && !local {
         return Reply::json(403, &json!({"error":"Local access only."}));
