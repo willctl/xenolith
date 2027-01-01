@@ -197,6 +197,32 @@ describe('spaces', { timeout: 60_000 }, () => {
 });
 
 describe('spaces and grants from the command line', { timeout: 60_000 }, () => {
+  test('invalid options leave the read-only policy and default space unchanged', async () => {
+    const { env } = makeEnv();
+    const space = 'machine:local';
+    assert.equal(cli(env, 'serve', '--init').code, 0);
+    assert.equal(cli(env, 'spaces', 'default', space).code, 0);
+    assert.deepEqual(JSON.parse(cli(env, 'access', 'local', 'read', '--json').out), { local: 'read' });
+
+    const grant = cli(env, 'grant', '--days', 'many', 'actor:hermes', 'ctx:write:project:atlas', '--json');
+    assert.equal(grant.code, 1);
+    assert.match(grant.err, /--days takes a number/);
+    assert.equal(grant.out, '');
+    assert.equal(cli(env, 'spaces', 'default', space, '--clear').code, 2);
+    assert.deepEqual(JSON.parse(cli(env, 'spaces', 'default', '--json').out), { set: true, space });
+    const policy = JSON.parse(cli(env, 'access', '--json').out);
+    assert.equal(policy.local, 'read');
+    assert.deepEqual(policy.grants, []);
+
+    const c = await connect(env);
+    try {
+      await ok(c, 'context_search', { space, query: 'listener' });
+      await refused(c, 'context_log', { app: 'codex', space, title: 'Listener changed', body: 'Port 8443' });
+    } finally {
+      await c.close();
+    }
+  });
+
   test('spaces add, with the identities a project belongs to', () => {
     const E = makeEnv();
     assert.equal(cli(E.env, 'serve', '--init').code, 0);

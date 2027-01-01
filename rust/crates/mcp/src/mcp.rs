@@ -8,13 +8,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use xenolith_core::access::{self, Level, Policy, Principal};
 use xenolith_core::audit;
-use xenolith_core::inbox::{self, NoteInput, PageInput};
 use xenolith_core::lock::cleanup_locks;
 use xenolith_core::paths::{AppPaths, Env};
 use xenolith_core::reqlog::{RequestLog, clip, clip_str, new_request_id, summarize_args};
 use xenolith_core::spaces::{self, SpaceId};
-use xenolith_core::text::{defang_remote_images, local_iso, now, now_ms};
-use xenolith_core::wiki::{self, Error, UpsertInput};
+use xenolith_core::text::{local_iso, now, now_ms};
+use xenolith_core::wiki::{self, Error};
+
+mod read;
+mod write;
 
 pub const SUPPORTED_VERSIONS: [&str; 5] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05", "2024-10-07"];
 const ASK_TOOLS: [&str; 2] = ["context_search", "context_read"];
@@ -265,48 +267,6 @@ pub fn open_space(st: &State, ctx: &Ctx, root: &Path, args: &Value, need: Level)
     })
 }
 
-/// context_start's lines about spaces: `spaces_line`, saying when this is the machine's default
-/// space, and, to you (a token's holder isn't told how this machine is set up), what is wrong
-/// with a default that isn't usable.
-fn start_spaces_line(root: &Path, who: &Principal, current: &SpaceId) -> Option<String> {
-    let line = spaces_line(root, who, current);
-    let default = spaces::default_here(root);
-    let line = if default.space() == Some(current) && *who == Principal::Local {
-        let here = format!("Space: {current}");
-        let tag = format!("{here} (this machine's default space)");
-        Some(match line {
-            Some(l) if l.starts_with(&here) => l.replacen(&here, &tag, 1),
-            Some(l) => format!("{tag}.\n{l}"),
-            None => format!("{tag}."),
-        })
-    } else {
-        line
-    };
-    let problem = default.problem().filter(|_| *who == Principal::Local).map(|p| format!("Problem: {p}."));
-    match (line, problem) {
-        (Some(l), Some(p)) => Some(format!("{l}\n{p}")),
-        (l, p) => l.or(p),
-    }
-}
-
-/// context_start's line about spaces, when there is more than one or the caller holds a token:
-/// which space this is, and the others the caller can use, with its level in each.
-fn spaces_line(root: &Path, who: &Principal, current: &SpaceId) -> Option<String> {
-    let policy = access::load(&AppPaths::current());
-    let now = now_ms();
-    let who = &policy.current(who, now)?;
-    let mine: Vec<(SpaceId, Level)> = spaces::list(root).into_iter().filter_map(|s| policy.level(who, &s, now).map(|l| (s, l))).collect();
-    if mine.len() <= 1 && *who == Principal::Local {
-        return None;
-    }
-    let others: Vec<String> = mine.iter().filter(|(s, _)| s != current).map(|(s, l)| format!("{s} ({})", l.as_str())).collect();
-    Some(if others.is_empty() {
-        format!("Space: {current}. No other space is open to you.")
-    } else {
-        format!("Space: {current}. Other spaces you can use: {}. Pass `space` to any tool to work in one.", others.join(", "))
-    })
-}
-
 // ---------------------------------------------------------------- argument validation (the zod schemas)
 
 fn type_name(v: Option<&Value>) -> &'static str {
@@ -393,32 +353,39 @@ fn opt_s(args: &Value, k: &str) -> Option<String> {
     args.get(k).and_then(Value::as_str).map(String::from)
 }
 
-/// Who a tool call's note is from, as the server knows it (the caller's `source` can't say "user").
-fn submitter<'a>(ctx: &'a Ctx) -> inbox::By<'a> {
-    match &ctx.principal {
-        Principal::Local => inbox::By::Local(&ctx.client),
-        Principal::Token { subject, .. } => inbox::By::Token(subject),
-    }
+/// Operations borrow the directory selected by open_space for this call.
+struct AuthorizedCall<'a> {
+    st: &'a State,
+    ctx: &'a Ctx<'a>,
+    args: &'a Value,
+    root: &'a Path,
+    dir: &'a Path,
+    space: &'a SpaceId,
+    automatic: bool,
 }
 
-fn queued(r: &inbox::Submitted) -> String {
-    if r.duplicate {
-        format!("Already saved as note {} ({}); nothing new was queued.", r.id, r.status)
-    } else {
-        format!(
-            "Saved note {} ({}). The curator will file it into pages shortly; until then it is listed under \"Pending notes\" in context_start and found by context_search. No need to check on it.",
-            r.id, r.rel
-        )
+/// Carry audit and session data separately from the text sent to the client.
+struct ToolOutput {
+    text: String,
+    hits: Option<usize>,
+    note: Option<String>,
+    duplicate: bool,
+}
+
+impl ToolOutput {
+    fn text(text: String) -> Self {
+        Self { text, hits: None, note: None, duplicate: false }
     }
 }
 
 /// Runs a listed tool and returns failures as isError results.
 pub fn call_tool(st: &State, ctx: &Ctx, name: &str, args: &Value) -> Value {
+    // Only broker searches can select private history. Authorize them as local-space reads.
     let history = if name == "context_search" {
         args["space"]
             .as_str()
             .and_then(|s| s.strip_prefix("history:"))
-            .filter(|s| s.len() == 48 && s.bytes().all(|b| b.is_ascii_hexdigit()) && matches!(&ctx.principal,Principal::Token{subject,..} if subject.starts_with("client:broker-")))
+            .filter(|s| s.len() == 48 && s.bytes().all(|b| b.is_ascii_hexdigit()) && matches!(&ctx.principal, Principal::Token { subject, .. } if subject.starts_with("client:broker-")))
     } else {
         None
     };
@@ -438,177 +405,31 @@ pub fn call_tool(st: &State, ctx: &Ctx, name: &str, args: &Value) -> Value {
     if !problems.is_empty() {
         return text_result(format!("MCP error -32602: Input validation error: Invalid arguments for tool {name}: {}", problems.join("; ")), true);
     }
-    let t0 = now_ms();
+    let t0 = std::time::Instant::now();
     let mut used_space: Option<String> = None;
-    let mut found: Option<usize> = None;
-    let outcome: Result<String, Error> = (|| {
+    let outcome: wiki::Result<ToolOutput> = (|| {
         let Some(root) = st.wiki_dir.as_ref().filter(|_| st.setup_error.is_none()) else {
             return Err(Error::Wiki(st.setup_error.clone().unwrap_or_else(|| "The shared context folder could not be found.".into())));
         };
         let (space, dir, by_default) = open_space(st, ctx, root, args, needed_level(name, args))?;
         used_space = Some(space.to_string());
-        let automatic = matches!(&ctx.principal,Principal::Token{subject,..} if subject.starts_with("client:worker-auto-")||subject.starts_with("client:filing-auto-"));
-        let topics = || automatic.then(|| xenolith_core::project_history::topics(&AppPaths::current(), root, &space.to_string())).flatten();
-        let brief = |queries: &[String]| {
-            if !automatic || !xenolith_core::distill::enabled(&st.config, root) {
-                return None;
-            }
-            xenolith_core::distill::lookup(&AppPaths::current(), root, &space.to_string(), queries)
-        };
-        let dir = &dir;
+        let automatic = matches!(&ctx.principal, Principal::Token { subject, .. } if subject.starts_with("client:worker-auto-") || subject.starts_with("client:filing-auto-"));
+        let call = AuthorizedCall { st, ctx, args, root, dir: &dir, space: &space, automatic };
         match name {
-            // Read results never carry a remote image an app would fetch on its own (M2).
-            "context_start" => {
-                // A space chosen by default shows the rules this machine's own folder carries (the
-                // install keeps them current), not a copy made when the space was first held.
-                if worker(&ctx.principal) {
-                    return Ok(format!(
-                        "Read-only project {space}. Search with context_search, then use context_read for relevant sources. Return findings to the parent session to decide what to save.{}",
-                        [topics(), brief(&[])].into_iter().flatten().map(|s| format!("\n{s}")).collect::<String>()
-                    ));
-                }
-                let rules = if by_default && ctx.principal == Principal::Local { root } else { dir };
-                let spaces = start_spaces_line(root, &ctx.principal, &space);
-                let text = xenolith_core::start::session(dir, rules, &s(args, "app"), &s(args, "topic"), spaces.as_deref())?;
-                Ok(defang_remote_images(&text).into_owned())
-            }
-            "context_search" => {
-                let query = s(args, "query");
-                let scope = opt_s(args, "scope").unwrap_or_else(|| "all".into());
-                let limit = args.get("limit").and_then(Value::as_i64).unwrap_or(8);
-                let filters =
-                    xenolith_core::search::Filters { since: opt_s(args, "since"), until: opt_s(args, "until"), app: opt_s(args, "app").filter(|a| !a.trim().is_empty()), cite_sections: true };
-                // Other wordings searched with it and fused (at most 5, each clipped like a query).
-                let mut queries = vec![query.clone()];
-                for q in args.get("queries").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(|q| clip_str(q.trim(), 300)) {
-                    if !q.is_empty() && !queries.contains(&q) && queries.len() < 6 {
-                        queries.push(q);
-                    }
-                }
-                let hits = if let Some(repository) = history {
-                    if !space.is_local() || !matches!(scope.as_str(), "all" | "pages") {
-                        return Err(Error::Wiki("Project history searches private pages only.".into()));
-                    }
-                    let keys = xenolith_core::project_history::members(&AppPaths::current(), root, repository);
-                    xenolith_core::search::history(root, &keys, &queries, limit, &filters)?
-                } else {
-                    xenolith_core::search::search_many(dir, &queries, &scope, limit, &filters)?
-                };
-                found = Some(hits.len());
-                let what = if queries.len() > 1 { format!("\"{query}\" and {} other wording(s)", queries.len() - 1) } else { format!("\"{query}\"") };
-                if history.is_some() {
-                    let list = if hits.is_empty() { "No matching private pages.".into() } else { wiki::format_search_results(&hits) };
-                    return Ok(defang_remote_images(&format!("Private project history. Keep these results in the parent conversation. Read sources in machine:local.\n{list}")).into_owned());
-                }
-                if (hits.is_empty() || (hits.len() as i64) < limit)
-                    && scope == "all"
-                    && filters.since.is_none()
-                    && filters.until.is_none()
-                    && filters.app.is_none()
-                    && let Some(brief) = brief(&queries).or_else(|| {
-                        if !hits.is_empty() {
-                            return None;
-                        }
-                        queries
-                            .iter()
-                            .any(|q| matches!(q.trim().to_ascii_lowercase().as_str(), "overview" | "project overview" | "stack" | "architecture" | "technical topics" | "project history"))
-                            .then(topics)
-                            .flatten()
-                    })
-                {
-                    if hits.is_empty() {
-                        found = Some(1);
-                        return Ok(brief);
-                    }
-                    {
-                        let list = wiki::format_search_results(&hits);
-                        return Ok(defang_remote_images(&format!("{} result(s) for {what}:\n\n{list}\n\n{brief}", hits.len())).into_owned());
-                    }
-                }
-                if hits.is_empty() {
-                    return Ok(format!("No results for {what}. The shared context has nothing on this yet, or it uses other words: try names, the broader topic, or what the answer would say."));
-                }
-                Ok(defang_remote_images(&format!("{} result(s) for {what}:\n\n{}", hits.len(), wiki::format_search_results(&hits))).into_owned())
-            }
-            "context_read" => {
-                let (rel, text) = wiki::read_section(dir, &s(args, "target"), opt_s(args, "section").as_deref())?;
-                Ok(format!("File: {rel}\n\n{}", defang_remote_images(&text)))
-            }
-            "context_log" => {
-                if st.curated {
-                    let note = NoteInput {
-                        kind: "log".into(),
-                        source: s(args, "source"),
-                        app: s(args, "app"),
-                        title: s(args, "title"),
-                        body: s(args, "body"),
-                        tags: args.get("tags").cloned().unwrap_or(Value::Null),
-                        pages: args.get("pages").cloned().unwrap_or(Value::Null),
-                        page: None,
-                        idempotency_key: opt_s(args, "idempotency_key"),
-                    };
-                    return Ok(queued(&inbox::submit_note(dir, &note, ctx.transport, &ctx.client, &submitter(ctx))?));
-                }
-                let (rel, heading) = wiki::append_log(dir, &s(args, "app"), &s(args, "title"), &s(args, "body"), args.get("tags").unwrap_or(&Value::Null), args.get("pages").unwrap_or(&Value::Null))?;
-                Ok(format!("Logged to {rel}: {}", heading.trim_start_matches("## ")))
-            }
-            "context_upsert_page" => {
-                if st.curated {
-                    let slug = opt_s(args, "slug");
-                    let note = NoteInput {
-                        kind: "page".into(),
-                        source: s(args, "source"),
-                        app: s(args, "app"),
-                        title: s(args, "title"),
-                        body: s(args, "content"),
-                        tags: args.get("tags").cloned().unwrap_or(Value::Null),
-                        pages: slug.clone().filter(|s| !s.is_empty()).map(|s| json!([s])).unwrap_or(json!([])),
-                        page: Some(PageInput {
-                            // A replace remembers the page it was written against, so a curator on
-                            // another machine can tell a stale one (sync).
-                            base: (opt_s(args, "mode").as_deref() == Some("replace")).then(|| {
-                                let slug = slug.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| wiki::slugify(&s(args, "title")));
-                                xenolith_core::wiki::page_base(dir, &slug)
-                            }),
-                            slug,
-                            title: opt_s(args, "title"),
-                            kind: opt_s(args, "type"),
-                            summary: opt_s(args, "summary"),
-                            // A session appends or replaces; only sync removes a page.
-                            mode: opt_s(args, "mode").filter(|m| m == "replace"),
-                        }),
-                        idempotency_key: opt_s(args, "idempotency_key"),
-                    };
-                    return Ok(queued(&inbox::submit_note(dir, &note, ctx.transport, &ctx.client, &submitter(ctx))?));
-                }
-                let r = wiki::upsert_page(
-                    dir,
-                    &UpsertInput {
-                        app: s(args, "app"),
-                        title: s(args, "title"),
-                        slug: opt_s(args, "slug"),
-                        kind: opt_s(args, "type"),
-                        summary: opt_s(args, "summary"),
-                        tags: args.get("tags").cloned().filter(|t| !t.is_null()),
-                        content: s(args, "content"),
-                        mode: opt_s(args, "mode"),
-                    },
-                )?;
-                let verb = match r.action {
-                    "created" => "Created",
-                    "updated" => "Appended to",
-                    _ => "Rewrote",
-                };
-                let hist = r.history_rel.map(|h| format!(" (previous version kept at {h})")).unwrap_or_default();
-                Ok(format!("{verb} {}{hist}. index.md regenerated.", r.rel))
-            }
+            "context_start" => call.start(by_default),
+            "context_search" => call.search(history),
+            "context_read" => call.read(),
+            "context_log" => call.log(),
+            "context_upsert_page" => call.upsert_page(),
             _ => Err(Error::Wiki(format!("Tool {name} not found"))),
         }
     })();
-    let note =
-        outcome.as_ref().ok().and_then(|text| text.strip_prefix("Saved note ").or_else(|| text.strip_prefix("Already saved as note "))).and_then(|t| t.split_whitespace().next()).map(str::to_owned);
+    finish(ctx, name, args, t0, used_space, outcome)
+}
+
+fn finish(ctx: &Ctx, name: &str, args: &Value, t0: std::time::Instant, used_space: Option<String>, outcome: wiki::Result<ToolOutput>) -> Value {
     // Every write goes in the audit chain: who, which space, which note, and a hash of the text.
-    if let (Ok(text), Some(space)) = (&outcome, &used_space)
+    if let (Ok(output), Some(space)) = (&outcome, &used_space)
         && needed_level(name, args) >= Level::Append
     {
         let content = format!("{}\n{}", s(args, "title"), if name == "context_log" { s(args, "body") } else { s(args, "content") });
@@ -619,18 +440,18 @@ pub fn call_tool(st: &State, ctx: &Ctx, name: &str, args: &Value) -> Value {
             vec![
                 ("space", json!(space)),
                 ("tool", json!(name)),
-                ("note", json!(note)),
-                ("duplicate", if text.starts_with("Already saved") { json!(true) } else { Value::Null }),
+                ("note", json!(output.note)),
+                ("duplicate", if output.duplicate { json!(true) } else { Value::Null }),
                 ("content", json!(audit::content_hash(&content))),
                 ("transport", json!(ctx.transport)),
             ],
         );
     }
-    let (text, is_error, result, error) = match outcome {
-        Ok(t) => (t, false, "ok", None),
+    let (output, is_error, result) = match outcome {
+        Ok(t) => (t, false, "ok"),
         Err(Error::Wiki(m)) => {
             let r = if m.starts_with("Refused") { "refused" } else { "rejected" };
-            (m.clone(), true, r, Some(m))
+            (ToolOutput::text(m), true, r)
         }
         Err(e) => {
             let m = format!("xenolith error: {e}");
@@ -638,9 +459,10 @@ pub fn call_tool(st: &State, ctx: &Ctx, name: &str, args: &Value) -> Value {
             if let Some(f) = ctx.on_error {
                 f(&m);
             }
-            (m.clone(), true, "error", Some(m))
+            (ToolOutput::text(m), true, "error")
         }
     };
+    let ToolOutput { text, note, hits, duplicate } = output;
     ctx.reqlog.write(vec![
         ("kind", json!("tool")),
         ("session", ctx.session.as_ref().map(|id| json!(xenolith_core::text::hash_text(&format!("{}:{id}", ctx.principal.name()), 24))).unwrap_or_default()),
@@ -651,7 +473,7 @@ pub fn call_tool(st: &State, ctx: &Ctx, name: &str, args: &Value) -> Value {
             if name == "context_search" { ctx.tree.as_ref().map(|tree| json!(xenolith_core::text::hash_text(&format!("{tree}:{used_space:?}:{args}"), 24))).unwrap_or_default() } else { Value::Null },
         ),
         ("worker", if worker(&ctx.principal) { json!(true) } else { Value::Null }),
-        ("duplicate", if text.starts_with("Already saved") { json!(true) } else { Value::Null }),
+        ("duplicate", if duplicate { json!(true) } else { Value::Null }),
         ("rid", json!(ctx.rid.clone().unwrap_or_else(new_request_id))),
         ("transport", json!(ctx.transport)),
         ("client", json!(clip_str(&ctx.client, 80))),
@@ -661,13 +483,13 @@ pub fn call_tool(st: &State, ctx: &Ctx, name: &str, args: &Value) -> Value {
         ("space", used_space.map(Value::String).unwrap_or(Value::Null)),
         ("who", if ctx.principal == Principal::Local { Value::Null } else { json!(ctx.principal.name()) }),
         ("args", if worker(&ctx.principal) { Value::Null } else { summarize_args(args).unwrap_or(Value::Null) }),
-        ("ms", json!(now_ms() - t0)),
+        ("ms", json!(t0.elapsed().as_millis() as i64)),
         // How many results a search had, and how much text went back: what the context costs a session.
         ("note", json!(note)),
-        ("hits", json!(found)),
+        ("hits", json!(hits)),
         ("chars", json!(text.chars().count())),
         ("result", json!(result)),
-        ("error", error.map(|e| Value::String(clip_str(&e, 300))).unwrap_or(Value::Null)),
+        ("error", if is_error { Value::String(clip_str(&text, 300)) } else { Value::Null }),
     ]);
     text_result(text, is_error)
 }
