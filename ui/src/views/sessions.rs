@@ -47,7 +47,7 @@ fn identity(data: &V, row: &V) -> String {
     }
     h + "</span>"
 }
-fn title(row: &V) -> String {
+pub(super) fn title(row: &V) -> String {
     let text = std::iter::once(s(&row["topic"])).chain(arr(&row["saved"]).iter().map(s)).find(|v| !v.trim().is_empty());
     esc(text.unwrap_or(if count(row, "writes") > 0 {
         "Saved notes"
@@ -141,6 +141,64 @@ pub(super) fn list(data: &V) -> String {
     }
     h + "<footer>Up to 60 sessions from the latest 4 MiB of activity in 14 days.</footer></section>"
 }
+// Only local subjects may become local links. Never look a project target up
+// by its title in a different space.
+fn destination(event: &V) -> Option<(&'static str, String)> {
+    if event["worker"] == true || event["space"] != "machine:local" {
+        return None;
+    }
+    let note = s(&event["note"]);
+    if !note.is_empty() && note.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')) {
+        return Some(("note", format!("#/note/{note}")));
+    }
+    if event["tool"] != "context_read" {
+        return None;
+    }
+    let target = s(&event["subject"]).split('#').next()?;
+    let slug = target.strip_prefix("pages/").unwrap_or(target);
+    let slug = slug.strip_suffix(".md").unwrap_or(slug);
+    crate::markdown::page_slug(&format!("xenolith://page/{slug}")).map(|_| ("page", format!("#/page/{slug}")))
+}
+
+fn recent(data: &V, events: &[V]) -> String {
+    let mut seen = Vec::with_capacity(4);
+    let mut h = String::new();
+    for row in events.iter().rev() {
+        let title = s(&row["subject"]);
+        let space = s(&row["space"]);
+        let save = matches!(s(&row["tool"]), "context_log" | "context_upsert_page");
+        if row["worker"] == true || row["duplicate"] == true || title.is_empty() || !(save || row["tool"] == "context_read") {
+            continue;
+        }
+        let link = destination(row);
+        let identity = link.as_ref().map_or(title, |(_, url)| url.as_str());
+        let key = (space, save, identity.to_owned());
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        let display = link.as_ref().and_then(|(_, url)| url.strip_prefix("#/page/")).map(|slug| slug.replace('-', " "));
+        let caption = format!("{} · {}", if save { "Saved" } else { "Read" }, space_name(data, space));
+        h += &related(if save { "record" } else { "page" }, display.as_deref().unwrap_or(title), &caption, link.as_ref().map(|(_, url)| url.as_str()));
+        if seen.len() == 4 {
+            break;
+        }
+    }
+    if h.is_empty() {
+        return h;
+    }
+    format!(r#"<h3>Recent saves and reads</h3><div class="recent">{h}</div>"#)
+}
+
+fn categories(row: &V) -> [(&'static str, &'static str, bool); 4] {
+    [
+        ("save", "Saves", matches!(s(&row["tool"]), "context_log" | "context_upsert_page") && row["duplicate"] != true),
+        ("miss", "No matches", row["tool"] == "context_search" && row["hits"] == 0),
+        ("repeat", "Repeats", row["repeated"] == true),
+        ("worker", "Subagents", row["worker"] == true),
+    ]
+}
+
 fn event(data: &V, event: &V, local: &str) -> String {
     let (verb, symbol, tone) = match s(&event["tool"]) {
         "context_start" => ("Started", "console", "start"),
@@ -150,8 +208,9 @@ fn event(data: &V, event: &V, local: &str) -> String {
         "context_upsert_page" => ("Submitted page", "pages", "writes"),
         _ => ("Saved note", "record", "writes"),
     };
+    let tags = categories(event).into_iter().filter_map(|(id, _, yes)| yes.then_some(id)).collect::<Vec<_>>().join(" ");
     let mut h = format!(
-        r#"<li class="sx-{tone}"><time>{}</time><span class="sx-node">{}</span><div><div class="sx-line"><b>{verb}</b>"#,
+        r#"<li data-category="{tags}" class="sx-{tone}"><time>{}</time><span class="sx-node">{}</span><div><div class="sx-line"><b>{verb}</b>"#,
         esc(local.get(11..19).unwrap_or("—")),
         icon(symbol)
     );
@@ -193,16 +252,8 @@ fn event(data: &V, event: &V, local: &str) -> String {
         write!(h, r#"<div class="muted">{label} · {}</div>"#, e(&event["extra"])).unwrap();
     }
     write!(h, r#"<div class="sx-source">{}"#, esc(&space_name(data, space))).unwrap();
-    if space == "machine:local" && event["worker"] != true {
-        let note = s(&event["note"]);
-        if !note.is_empty() && note.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')) {
-            write!(h, r##"<a href="#/note/{note}">Open note {}</a>"##, icon("open")).unwrap();
-        } else if event["tool"] == "context_read" {
-            let slug = subject.trim_start_matches("pages/").trim_end_matches(".md");
-            if crate::markdown::page_slug(&format!("xenolith://page/{slug}")).is_some() {
-                write!(h, r##"<a href="#/page/{slug}">Open page {}</a>"##, icon("open")).unwrap();
-            }
-        }
+    if let Some((kind, url)) = destination(event) {
+        write!(h, r#"<a href="{}">Open {kind} {}</a>"#, esc(&url), icon("open")).unwrap();
     }
     h + "</div></div></li>"
 }
@@ -227,7 +278,15 @@ pub fn session_detail(data: &V) -> String {
     }
     write!(h,r#"</div></header><details class="sx-cost"><summary>{} Processing time <span>{} ms setup · {} ms server</span></summary><p>{} calls returned {} characters. Setup covers project access. Server time excludes model and network time.</p></details>"#,icon("timer"),e(&row["setup"]),e(&row["ms"]),e(&row["calls"]),e(&row["chars"])).unwrap();
     let events = arr(&data["events"]);
-    h += "<h3>Memory timeline</h3>";
+    h += &recent(data, events);
+    h += r#"<section data-list><h3>Memory timeline</h3>"#;
+    let mut counts = categories(&V::Null).map(|(id, label, _)| (id, label, 0));
+    for row in events {
+        for ((_, _, total), (_, _, yes)) in counts.iter_mut().zip(categories(row)) {
+            *total += usize::from(yes)
+        }
+    }
+    h += &slices(events.len(), &counts);
     if row["connection"] == true {
         h += "<p class=\"muted\">Grouped by connection. A shared connection can include more than one chat.</p>";
     }
@@ -245,5 +304,5 @@ pub fn session_detail(data: &V) -> String {
         day = next.to_owned();
         h += &event(data, item, &local);
     }
-    h + "</ol><footer>Successful calls to Xenolith. Search text may be shortened. Subagent queries stay private.</footer></section>"
+    h + "</ol></section><footer>Successful calls to Xenolith. Search text may be shortened. Subagent queries stay private.</footer></section>"
 }

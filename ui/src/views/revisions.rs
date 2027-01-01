@@ -1,5 +1,62 @@
 use super::*;
 
+/// Only the note view gets the filing report. Replacement links refer to this
+/// library's page index and never fall back to a title search.
+pub(super) fn connections(item: &V, list: &[V]) -> String {
+    let mut h = String::new();
+    let find = |slug: &str| list.iter().find(|p| p["slug"] == slug);
+    let ended = s(&item["ended"]);
+    let filing = &item["filing"];
+    if filing.is_object() {
+        write!(h, r#"<section class="connections"><h3>{} Filed {}</h3>"#, icon("filing"), date(&filing["at"])).unwrap();
+        if !s(&filing["reason"]).is_empty() {
+            write!(h, "<p>{}</p>", e(&filing["reason"])).unwrap();
+        }
+        for change in arr(&filing["pages"]) {
+            let slug = s(&change["slug"]);
+            let page = find(slug);
+            let title = page.map_or(slug, |p| s(&p["title"]));
+            let pending = change["state"] == "pending";
+            let link = if pending {
+                Some("#/inbox".to_owned())
+            } else if change["version"].is_string() && page.is_some() {
+                Some(format!("#/changes/{slug}/{}/{}", s(&change["version"]), s(&item["id"])))
+            } else {
+                None
+            };
+            let state = match s(&change["state"]) {
+                "pending" => "Awaiting review",
+                "rejected" => "Rejected",
+                "refiled" => "Sent back for filing",
+                "undone" => "Later undone",
+                "approved" if change["version"].is_null() => "Approved without an edit",
+                _ if link.is_none() => "Version unavailable",
+                "approved" => "Approved edit",
+                _ => "Filed edit",
+            };
+            h += &related(if pending { "inbox" } else { "revisions" }, title, state, link.as_deref());
+        }
+        h += "</section>";
+    }
+    if !ended.is_empty() || !arr(&item["replaces"]).is_empty() {
+        h += r#"<section class="connections">"#;
+        if !ended.is_empty() {
+            write!(h, r#"<h3 class="ended">{} Ended {}</h3>"#, icon("timer"), esc(ended)).unwrap();
+        }
+        for (key, label) in [("replacedBy", "Replaced by"), ("replaces", "Replaces")] {
+            for slug in arr(&item[key]).iter().filter(|v| **v != item["slug"]) {
+                if let Some(page) = find(s(slug)) {
+                    h += &related("fork", s(&page["title"]), label, Some(&format!("#/page/{}", s(slug))));
+                } else {
+                    h += &related("fork", s(slug), "Page unavailable", None);
+                }
+            }
+        }
+        h += "</section>";
+    }
+    h
+}
+
 pub fn revision(data: &V) -> String {
     let slug = e(&data["slug"]);
     let versions = arr(&data["versions"]);

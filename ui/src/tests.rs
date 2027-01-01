@@ -161,6 +161,24 @@ fn sign_in_separates_the_command_from_the_credential() {
 }
 
 #[test]
+fn filed_note_links_recheck_the_source_and_label_proposals() {
+    let p = json!({"filed":true,"id":"abc","filing":{"reason":"<unsafe>","pages":[
+        {"slug":"atlas","version":"first","state":"filed"},{"slug":"holding","state":"pending"},{"slug":"missing","state":"rejected"}]}});
+    let h = detail(&p, &[json!({"slug":"atlas","title":"<map>"})], true);
+    assert!(h.contains("#/changes/atlas/first/abc") && h.contains("Awaiting review") && h.contains("Rejected"));
+    assert!(!h.contains("#/changes/holding") && !h.contains("<map>") && !h.contains("<unsafe>"));
+}
+
+#[test]
+fn queue_filters_do_not_bulk_approve_stale_or_failed_cleanups() {
+    let held = json!({"changes":[{"kind":"lint","stale":true},{"kind":"lint","autoFailed":"missing edit"},{"kind":"lint"}],
+        "auto":[{"title":"Map","slug":"atlas","version":"abc","undoable":true}]});
+    let h = inbox(&V::Null, &held, &V::Null, true, &[]);
+    assert!(!h.contains("data-action=\"bulk\""));
+    assert!(h.contains("Page changed") && h.contains("Can undo") && h.contains("#/changes/atlas/abc"));
+}
+
+#[test]
 fn sessions_distinguish_named_projects_and_local_sources() {
     let row = json!({"id":"1234567890abcdef","space":"project:repo-deadbeef","app":"Codex","saved":["<draft>"],"writes":1,"last":"2026-02-01T03:04:05Z"});
     let list = reflect(&json!({"sessions":[row],"projects":{"project:repo-deadbeef":"atlas"}}), "sessions");
@@ -174,6 +192,7 @@ fn sessions_distinguish_named_projects_and_local_sources() {
     ]}));
     assert!(detail.contains("#/page/atlas") && detail.contains("#/note/first-save") && !detail.contains("#/page/private"));
     assert!(detail.contains("No matches") && detail.contains("Repeat") && !detail.contains("<img>"));
+    assert!(detail.contains("Recent saves and reads") && detail.contains("data-slice=\"miss\""));
     assert!(session_detail(&V::Null).contains("outside the available history"));
 }
 

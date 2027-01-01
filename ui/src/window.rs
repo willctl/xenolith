@@ -345,8 +345,9 @@ async fn load(route: &str, arg: &str, query: &str, filter: &str, owner: bool) ->
         return Ok(html);
     }
     if route == "changes" {
-        let (slug, id) = arg.split_once('/').unwrap_or((arg, ""));
-        return Ok(views::revision(&get(&format!("revision?slug={}&id={}", enc(slug), enc(id))).await?));
+        let (slug, version) = arg.split_once('/').unwrap_or((arg, ""));
+        let (id, source) = version.split_once('/').map_or((version, String::new()), |(id, n)| (id, format!("&source={}", enc(n))));
+        return Ok(views::revision(&get(&format!("revision?slug={}&id={}{source}", enc(slug), enc(id))).await?));
     }
     if route == "activity" && matches!(filter, "sessions" | "review") {
         if let Some(id) = arg.strip_prefix("sessions/") {
@@ -380,7 +381,7 @@ async fn load(route: &str, arg: &str, query: &str, filter: &str, owner: bool) ->
             let path = if arg.is_empty() { "asks".into() } else { format!("ask?id={id}&thread=1") };
             views::ask(&get(&path).await?, list, &status, arg)
         }
-        "inbox" => views::inbox(&get("inbox").await?, &get("held").await?, &status, owner, list),
+        "inbox" => views::inbox(&get("inbox").await?, &get("held?compact=1").await?, &status, owner, list),
         "status" => {
             let mut html = views::status(&status, &get("models").await.unwrap_or_default(), owner);
             if owner {
@@ -691,6 +692,21 @@ fn filter_sessions(query: &str) {
         el("session-empty").set_attribute("hidden", "").ok();
     }
 }
+fn narrow(button: &Element) {
+    let Some(group) = button.closest("[data-list]").ok().flatten() else { return };
+    let key = button.get_attribute("data-slice").unwrap_or_default();
+    let Ok(rows) = group.query_selector_all("[data-slice],[data-category]") else { return };
+    for i in 0..rows.length() {
+        let Some(row) = rows.item(i).and_then(|node| node.dyn_into::<Element>().ok()) else { continue };
+        if let Some(id) = row.get_attribute("data-slice") {
+            row.set_attribute("aria-pressed", if id == key { "true" } else { "false" }).ok();
+        } else if key == "all" || row.get_attribute("data-category").is_some_and(|v| v.split_whitespace().any(|k| k == key)) {
+            row.remove_attribute("hidden").ok();
+        } else {
+            row.set_attribute("hidden", "").ok();
+        }
+    }
+}
 fn click(ev: Event) {
     let Some(target) = ev.target().and_then(|t| t.dyn_into::<Element>().ok()) else { return };
     if let Some(link) = target.closest("a.page-address").ok().flatten()
@@ -713,6 +729,7 @@ fn click(ev: Event) {
     let action = b.get_attribute("data-action").unwrap_or_default();
     let data: V = b.get_attribute("data-value").and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
     match action.as_str() {
+        "narrow" => narrow(&b),
         "pages" | "ask" | "inbox" | "activity" | "status" => go(&action),
         "back" => back(),
         "zone-auto" | "zone-save" => {

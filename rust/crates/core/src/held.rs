@@ -207,7 +207,15 @@ fn header_lines(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// A change as the window shows it: what, why it waits, the notes behind it, and a line diff.
+fn summary(f: &File, index: usize, e: &Entry) -> Value {
+    let w = &e.held.write;
+    json!({
+        "batch": f.batch, "index": index, "at": f.at, "slug": w.slug, "title": w.title, "action": w.action, "kind": e.held.kind,
+        "reason": w.reason, "reasons": e.held.reasons, "status": e.status, "autoFailed": e.auto_failed,
+    })
+}
+
+/// A proposal as the window shows it, including the notes behind it and a line diff.
 fn view(f: &File, index: usize, e: &Entry, wiki_dir: &Path) -> Value {
     let w = &e.held.write;
     let base = w.base_text.as_deref().unwrap_or("");
@@ -220,11 +228,12 @@ fn view(f: &File, index: usize, e: &Entry, wiki_dir: &Path) -> Value {
     let diff: Vec<Value> = line_diff(&old_body, &new_body).into_iter().map(|(k, l)| json!([k.to_string(), l])).collect();
     let (old_head, new_head) = (if base.is_empty() { vec![] } else { header_lines(base) }, if removal(e) { vec![] } else { header_lines(&w.text) });
     let header: Vec<Value> = new_head.iter().filter(|l| !old_head.contains(l)).map(|l| json!(l)).collect();
-    json!({
-        "batch": f.batch, "index": index, "at": f.at, "slug": w.slug, "title": w.title, "action": w.action, "kind": e.held.kind,
-        "reason": w.reason, "reasons": e.held.reasons, "notes": e.held.notes, "status": e.status, "autoFailed": e.auto_failed,
-        "stale": stale, "header": header, "diff": diff,
-    })
+    let mut v = summary(f, index, e);
+    v["notes"] = json!(e.held.notes);
+    v["stale"] = json!(stale);
+    v["header"] = Value::Array(header);
+    v["diff"] = Value::Array(diff);
+    v
 }
 
 /// The changes waiting for the person, oldest first.
@@ -405,12 +414,17 @@ fn undo_problem(wiki_dir: &Path, e: &Entry) -> Option<String> {
 
 /// What was applied automatically in the last `days`, newest first: each change as the Inbox shows
 /// it, with when, whether it was undone, and whether Undo can still work.
-pub fn recent_auto(wiki_dir: &Path, days: i64) -> Vec<Value> {
+pub fn recent_auto(wiki_dir: &Path, days: i64, compact: bool) -> Vec<Value> {
     auto_applied(wiki_dir, now_ms() - days * 86_400_000)
         .into_iter()
         .map(|(f, i, _)| {
             let e = &f.changes[i];
-            let mut v = view(&f, i, e, wiki_dir);
+            // The Inbox opens the actual saved versions on demand. Avoid
+            // computing a proposal diff for every automatic edit on every visit.
+            let mut v = if compact && !removal(e) { summary(&f, i, e) } else { view(&f, i, e, wiki_dir) };
+            if e.applied_hash.as_deref().is_some_and(|hash| hash != "none") {
+                v["version"] = json!(revisions::version(e.replaced.as_deref()));
+            }
             v["at"] = json!(e.decided_at);
             v["undoneAt"] = json!(e.undone_at);
             v["undoable"] = json!(undo_problem(wiki_dir, e).is_none());
@@ -755,12 +769,12 @@ mod tests {
         assert!(fs::read_to_string(w.join("pages/p.md")).unwrap().contains("Port 9443."));
         let s = auto_summary(&w);
         assert_eq!((s["count"].as_u64(), s["last"]["slug"].as_str(), s["times"].as_array().map(Vec::len)), (Some(1), Some("p"), Some(1)));
-        let r = recent_auto(&w, 7);
+        let r = recent_auto(&w, 7, false);
         assert_eq!((r[0]["status"].as_str(), r[0]["undoable"].as_bool()), (Some("approved"), Some(true)));
         assert!(r[0]["diff"].as_array().unwrap().iter().any(|d| d[0] == "+" && d[1] == "Port 9443."), "the Inbox can show what changed");
         assert_eq!(undo(&w, b, 0).unwrap()["status"], "undone");
         assert_eq!(fs::read_to_string(w.join("pages/p.md")).unwrap(), base, "the page as it was");
-        let r = recent_auto(&w, 7);
+        let r = recent_auto(&w, 7, false);
         assert_eq!((r[0]["status"].as_str(), r[0]["undoable"].as_bool()), (Some("undone"), Some(false)));
         assert!(matches!(undo(&w, b, 0), Err(Error::Conflict(_))), "once");
         let log = today_log(&w);

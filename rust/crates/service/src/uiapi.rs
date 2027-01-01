@@ -11,11 +11,12 @@ use crate::mcp::State;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 use xenolith_core::access::{self, Level};
-use xenolith_core::activity::{links_in, parse_log_day};
+use xenolith_core::activity::parse_log_day;
+mod library;
 use xenolith_core::audit;
 use xenolith_core::paths::AppPaths;
-use xenolith_core::text::{collate_cmp, local_iso, strip_markers, take_chars};
-use xenolith_core::wiki::{self, DATE_RE, Page, SLUG_RE};
+use xenolith_core::text::{collate_cmp, local_iso, take_chars};
+use xenolith_core::wiki::{self, DATE_RE};
 use xenolith_core::{asks, held, inbox};
 
 const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -140,14 +141,6 @@ fn int_param(v: Option<String>, d: i64, lo: i64, hi: i64) -> i64 {
     n.clamp(lo, hi)
 }
 
-fn page_summary(p: &Page) -> Value {
-    json!({
-        "slug": p.slug, "title": p.title, "type": p.kind, "summary": p.summary, "tags": p.tags, "updated": p.updated,
-        "updatedBy": p.meta.str("updated_by"), "created": p.meta.str("created"), "time": p.time,
-        "words": p.body.split_whitespace().count(),
-    })
-}
-
 /// The cleanup schedule for the window, with config.json's per-computer off switch.
 /// The folder a held-changes call works in: this machine's space, unless `space` names another
 /// (a proposal from another machine waits in the space it is for).
@@ -180,58 +173,6 @@ fn note_dir(root: &Path, space: Option<&str>, use_default: bool) -> Result<(xeno
 
 fn cleanup_status(st: &State, wiki_dir: &Path) -> Value {
     xenolith_core::lint::schedule_status(wiki_dir, xenolith_core::curator::cleanups_off(&st.config))
-}
-
-fn page_history(wiki_dir: &Path, slug: &str) -> Vec<Value> {
-    let Ok(dir) = wiki::confined_path(wiki_dir, &wiki_dir.join(".history").join("pages").join(slug)) else { return vec![] };
-    let mut names: Vec<String> = std::fs::read_dir(dir)
-        .map(|rd| rd.flatten().filter(|e| wiki::confined_path(wiki_dir, &e.path()).is_ok()).map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| n.ends_with(".md")).collect())
-        .unwrap_or_default();
-    names.sort();
-    names.reverse();
-    static AT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"_([0-9][0-9])-([0-9][0-9])-([0-9][0-9])$").unwrap());
-    names.into_iter().map(|n| json!({ "file": format!(".history/pages/{slug}/{n}"), "at": AT.replace(&take_chars(&n, 19), "T$1:$2:$3").to_string() })).collect()
-}
-
-#[cfg(all(test, unix))]
-#[test]
-fn history_listing_does_not_follow_planted_links() {
-    use std::os::unix::fs::symlink;
-    let base = std::env::temp_dir().join(format!("xenolith-ui-history-{}", xenolith_core::text::random_hex(8)));
-    let root = base.join("wiki");
-    let outside = base.join("outside");
-    std::fs::create_dir_all(root.join(".history/pages/page")).unwrap();
-    std::fs::create_dir_all(&outside).unwrap();
-    std::fs::write(outside.join("private.md"), "private").unwrap();
-    symlink(&outside, root.join(".history/pages/linked")).unwrap();
-    symlink(outside.join("private.md"), root.join(".history/pages/page/private.md")).unwrap();
-    assert!(page_history(&root, "linked").is_empty());
-    assert!(page_history(&root, "page").is_empty());
-    std::fs::write(root.join(".history/pages/page/2026-10-07_10-00-00.md"), "history").unwrap();
-    assert_eq!(page_history(&root, "page").len(), 1);
-    std::fs::remove_dir_all(base).unwrap();
-}
-
-fn page_detail(wiki_dir: &Path, slug: &str) -> Option<Value> {
-    let pages = wiki::list_pages(wiki_dir).ok()?;
-    let p = pages.iter().find(|x| x.slug == slug)?;
-    let backlinks: Vec<Value> = pages.iter().filter(|x| x.slug != slug && links_in(&x.body).contains(&slug.to_string())).map(|x| json!({ "slug": x.slug, "title": x.title, "type": x.kind })).collect();
-    let links: Vec<Value> = links_in(&p.body)
-        .into_iter()
-        .map(|s| {
-            let found = pages.iter().find(|x| x.slug == s);
-            json!({ "slug": s, "exists": found.is_some(), "title": found.map(|x| x.title.clone()).unwrap_or_else(|| s.clone()) })
-        })
-        .collect();
-    let mut out = page_summary(p);
-    let o = out.as_object_mut()?;
-    o.insert("body".into(), json!(strip_markers(&p.body).trim()));
-    o.insert("rel".into(), json!(p.rel));
-    o.insert("path".into(), json!(wiki::disp(&wiki_dir.join(&p.rel))));
-    o.insert("links".into(), Value::Array(links));
-    o.insert("backlinks".into(), Value::Array(backlinks));
-    o.insert("history".into(), Value::Array(page_history(wiki_dir, slug)));
-    Some(out)
 }
 
 fn log_days(wiki_dir: &Path, days: i64, max: usize) -> Vec<Value> {
@@ -855,36 +796,7 @@ pub fn handle(app: &App, st: &State, req: &Request, method: &str, path: &str, qu
             let max = int_param(param(query, "max"), 30, 1, 100) as usize;
             json_reply(200, &json!({ "asks": asks::list_asks(wiki_dir, max), "worker": asks::worker_status(wiki_dir) }))
         }
-        "/api/pages" => {
-            let mut pages = wiki::list_pages(wiki_dir).unwrap_or_default();
-            pages.sort_by_key(|p| std::cmp::Reverse(p.time));
-            json_reply(200, &json!({ "pages": pages.iter().map(page_summary).collect::<Vec<_>>() }))
-        }
-        "/api/revision" => {
-            // The window reads the same local space as /api/page. Never accept a directory or file.
-            if !matches!(caller, Caller::Owner(_)) {
-                return json_reply(403, &json!({"error":"Only the owner can view page changes."}));
-            }
-            let slug = param(query, "slug").unwrap_or_default();
-            if !SLUG_RE.is_match(&slug) || param(query, "space").is_some() {
-                return json_reply(400, &json!({"error":"Choose a page in this library."}));
-            }
-            let id = param(query, "id").unwrap_or_default();
-            match held::revisions::detail(wiki_dir, &slug, &page_history(wiki_dir, &slug), &id) {
-                Some(data) => json_reply(200, &data),
-                None => json_reply(404, &json!({"error":"This version is no longer available."})),
-            }
-        }
-        "/api/page" => {
-            let slug = param(query, "slug").unwrap_or_default();
-            if !SLUG_RE.is_match(&slug) {
-                return json_reply(400, &json!({ "error": "slug: lowercase letters, digits and hyphens" }));
-            }
-            match page_detail(wiki_dir, &slug) {
-                Some(p) => json_reply(200, &p),
-                None => json_reply(404, &json!({ "error": format!("No page \"{slug}\"") })),
-            }
-        }
+        "/api/pages" | "/api/page" | "/api/revision" | "/api/note" => library::get(wiki_dir, path, query, caller),
         "/api/search" => {
             let q = take_chars(&param(query, "q").unwrap_or_default(), 200);
             let scope = param(query, "scope").filter(|s| ["all", "pages", "log", "notes"].contains(&s.as_str())).unwrap_or_else(|| "all".into());
@@ -925,7 +837,7 @@ pub fn handle(app: &App, st: &State, req: &Request, method: &str, path: &str, qu
                     "forget": xenolith_core::forget::requests(wiki_dir, Some(&xenolith_core::paths::AppPaths::current().log_dir)),
                     "approvals": xenolith_core::settings::approvals(wiki_dir).as_str(),
                     "approvalsProblem": xenolith_core::settings::approvals_and_problem(wiki_dir).1,
-                    "auto": held::recent_auto(wiki_dir, 7),
+                    "auto": held::recent_auto(wiki_dir, 7, param(query,"compact").as_deref()==Some("1")),
                 }),
             )
         }
@@ -947,32 +859,6 @@ pub fn handle(app: &App, st: &State, req: &Request, method: &str, path: &str, qu
                     json_reply(200, &json!({ "schedule": c.as_str(), "description": c.describe(), "next": next }))
                 }
                 Err(why) => json_reply(400, &json!({ "error": why })),
-            }
-        }
-        "/api/note" => {
-            let id = param(query, "id").unwrap_or_default();
-            if !inbox::is_note_id(&id) {
-                return json_reply(400, &json!({ "error": "id: a note id" }));
-            }
-            let wiki_dir = &match held_dir(wiki_dir, param(query, "space").as_deref()) {
-                Ok(d) => d,
-                Err(r) => return r,
-            };
-            match inbox::read_note(wiki_dir, &id) {
-                Ok((rel, text)) => {
-                    let (status, file) = text.split_once("\n\n").unwrap_or(("", &text));
-                    let (meta, body) = xenolith_core::frontmatter::parse(file);
-                    json_reply(
-                        200,
-                        &json!({
-                            "id": id, "rel": rel, "status": status, "filed": rel.starts_with(".curator/"),
-                            "app": meta.str("app"), "title": meta.str("title"), "submitted": meta.str("submitted"), "kind": meta.str("kind"),
-                            "source": inbox::trusted_source(&meta.str("source"), &meta.str("by")), "by": meta.str("by"), "body": body.trim(),
-                        }),
-                    )
-                }
-                Err(wiki::Error::Wiki(m)) => json_reply(404, &json!({ "error": m })),
-                Err(e) => json_reply(500, &json!({ "error": e.to_string() })),
             }
         }
         "/api/inbox" => {

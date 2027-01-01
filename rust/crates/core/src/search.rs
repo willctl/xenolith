@@ -59,7 +59,7 @@ fn tune(name: &str, default: f64) -> f64 {
 
 /// Whether a section is a page's list of superseded facts.
 pub fn is_history(kind: &str, heading: &str) -> bool {
-    kind == "page" && heading.eq_ignore_ascii_case("history")
+    kind == "page" && (heading.eq_ignore_ascii_case("history") || heading.starts_with("History › "))
 }
 
 /// Whether a query has every word of a page's title or of its slug (`title`: both, as a Unit has them).
@@ -200,13 +200,21 @@ pub fn page_sections(body: &str) -> Vec<(String, String, String)> {
     static H: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(#{2,3})\s+(.+?)\s*#*\s*$").unwrap());
     let mut out: Vec<(String, String, String)> = vec![(String::new(), String::new(), String::new())];
     let mut fence = false;
+    let mut history = false;
     for line in body.split('\n') {
         if line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~") {
             fence = !fence;
         }
         if let Some(c) = H.captures(line).filter(|_| !fence) {
-            let heading = c[2].trim().to_string();
+            let mut heading = c[2].trim().to_string();
             let a = unique_anchor(anchor(&heading), |a| out.iter().any(|(x, ..)| x == a));
+            // Preserve existing read targets. A subsection of History remains
+            // historical until the next level-two heading, as in life::split_history.
+            if &c[1] == "##" {
+                history = heading.eq_ignore_ascii_case("history");
+            } else if history {
+                heading = format!("History › {heading}");
+            }
             out.push((a, heading, String::new()));
             continue;
         }
@@ -724,7 +732,10 @@ fn search_in(wiki_dir: &Path, files: &[Docs], query: &str, limit: i64, filters: 
         .collect();
     drop(ids);
     let dates = query_dates(query);
-    let (past, history) = (asks_about_the_past(query), tune("history", HISTORY));
+    static CURRENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(current(ly)?|now|today|latest)\b").unwrap());
+    static HISTORICAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(before|previous(ly)?|history|used to|formerly|originally|ago)\b").unwrap());
+    let current = CURRENT.is_match(query) && !HISTORICAL.is_match(query);
+    let (past, history) = (!current && asks_about_the_past(query), tune("history", HISTORY));
     let over = tune("over", OVER);
     static WS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
     let phrase = WS.replace_all(&to_lf(query).to_lowercase(), " ").trim().to_string();
@@ -755,7 +766,7 @@ fn search_in(wiki_dir: &Path, files: &[Docs], query: &str, limit: i64, filters: 
         if !past && is_history(u.kind, &u.heading) {
             score *= history;
         }
-        if u.over && !past && !names(query, &u.title) {
+        if u.over && !past && (current || !names(query, &u.title)) {
             score *= over;
         }
         // A section that has more of the question's words beats one with a single rare word.
@@ -797,7 +808,15 @@ fn search_in(wiki_dir: &Path, files: &[Docs], query: &str, limit: i64, filters: 
     found.truncate(limit);
     found
         .into_iter()
-        .map(|(score, secs)| {
+        .map(|(score, mut secs)| {
+            // A strong historical match can still locate a page. Prefer a
+            // matching current section as the read target for a present-day question.
+            if !past
+                && is_history(all[secs[0]].unit.kind, &all[secs[0]].unit.heading)
+                && let Some(i) = secs.iter().position(|&i| !is_history(all[i].unit.kind, &all[i].unit.heading))
+            {
+                secs[..=i].rotate_right(1);
+            }
             let u = &all[secs[0]].unit;
             Hit {
                 kind: u.kind,
@@ -866,6 +885,28 @@ mod tests {
         assert_eq!(top("kiln controller port"), "network");
         assert_eq!(top("which controller port did the kiln have before"), "history");
         let _ = std::fs::remove_dir_all(w);
+    }
+
+    #[test]
+    fn nested_history_keeps_its_target_and_project_scope() {
+        let base = std::env::temp_dir().join(format!("xl-search-{}", crate::text::random_hex(8)));
+        for (name, port) in [("garden", "9443"), ("harbor", "8443")] {
+            let root = base.join(name);
+            std::fs::create_dir_all(root.join("pages")).unwrap();
+            let body = format!("# Gateway\n\n## History\n### Controller\nController port 8123 before the upgrade.\n\n## Network\n### Controller\nController port {port}.\n");
+            std::fs::write(root.join("pages/gateway.md"), body).unwrap();
+            let first = |q: &str| search(&root, q, "pages", 1, &Filters::default()).unwrap().remove(0);
+            let hit = first("which controller port is current after the upgrade changed it?");
+            assert_eq!(hit.read_target(), "gateway#controller-2");
+            assert!(hit.snippets.join(" ").contains(port));
+            assert!(!hit.snippets.join(" ").contains("8123"));
+            let old = first("which controller port before today's upgrade?");
+            assert_eq!(old.read_target(), "gateway#controller");
+            assert!(is_history(old.kind, &old.heading));
+            let (_, read) = wiki::read_section(&root, &old.read_target(), None).unwrap();
+            assert!(read.contains("History › Controller") && read.contains("8123"));
+        }
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

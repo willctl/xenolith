@@ -162,6 +162,9 @@ impl Summary {
         session["last"] = row["t"].clone();
         let save = matches!(tool, "context_log" | "context_upsert_page") && row["duplicate"] != true;
         let miss = tool == "context_search" && row["hits"] == 0;
+        if miss && !worker {
+            session["parentMiss"] = Value::Bool(true);
+        }
         for (key, n) in [
             ("calls", 1),
             ("workers", u64::from(worker)),

@@ -494,19 +494,33 @@ pub fn filed_note(id: &str, rel: &str, text: &str, mtime: i128) -> Note {
 
 /// A note wherever it is (inbox or filed), as (rel, text): text is a status line, then the note file.
 pub fn read_note(wiki_dir: &Path, id: &str) -> Result<(String, String)> {
+    let n = read_note_parts(wiki_dir, id)?;
+    Ok((n.rel, format!("{}\n\n{}", n.status, n.text)))
+}
+
+pub struct NoteParts {
+    pub rel: String,
+    pub text: String,
+    pub status: String,
+    pub audit: Value,
+}
+
+/// Keep the original note separate from the filing explanation, which may itself contain paragraphs.
+pub fn read_note_parts(wiki_dir: &Path, id: &str) -> Result<NoteParts> {
     if !is_note_id(id) {
         return wiki_err(format!("\"note:{id}\" is not a note id (they look like note:2026-10-03_15-22-10-118-a1b2c3)."));
     }
     let p = curator_paths(wiki_dir);
     let month = month_dir(id);
     let rel_month = month.to_string_lossy().replace('\\', "/");
+    let mut audit = Value::Null;
     let (rel, file, status) = match note_file(wiki_dir, id) {
         Some(("inbox", f)) => (format!("inbox/{id}.md"), f, "Pending: the curator has not filed this note yet.".to_string()),
         Some(("sent", f)) => (format!(".curator/sent/{rel_month}/{id}.md"), f, "Sent to the space's curator on another machine, which files it there.".to_string()),
         Some(("dead", f)) => (format!(".curator/sync/dead/{id}.md"), f, "Refused for good by the space's curator on another machine; the first line says why.".to_string()),
         Some((_, f)) => {
             let audit_file = crate::wiki::confined_path(wiki_dir, &p.audit.join(&month).join(format!("{id}.json")))?;
-            let audit = read_json(&audit_file).unwrap_or(Value::Null);
+            audit = read_json(&audit_file).unwrap_or(Value::Null);
             let mut s = format!("Filed by the curator{}", audit["at"].as_str().map(|at| format!(" at {at}")).unwrap_or_default());
             if let Some(d) = audit["disposition"].as_str() {
                 s.push_str(&format!(": {d}"));
@@ -514,7 +528,7 @@ pub fn read_note(wiki_dir: &Path, id: &str) -> Result<(String, String)> {
             if let Some(r) = audit["reason"].as_str().filter(|r| !r.is_empty()) {
                 s.push_str(&format!(" ({r})"));
             }
-            let pages: Vec<String> = audit["changes"].as_array().into_iter().flatten().filter_map(|c| c["slug"].as_str()).map(|s| format!("[[{s}]]")).collect();
+            let pages: Vec<String> = audit["changes"].as_array().into_iter().flatten().filter(|c| c["held"] != true).filter_map(|c| c["slug"].as_str()).map(|s| format!("[[{s}]]")).collect();
             if !pages.is_empty() {
                 s.push_str(&format!("; pages changed: {}", pages.join(", ")));
             }
@@ -524,7 +538,7 @@ pub fn read_note(wiki_dir: &Path, id: &str) -> Result<(String, String)> {
         None => return wiki_err(format!("No note {id}: it is not in the inbox or among the filed notes.")),
     };
     let text = read_if_exists(&crate::wiki::confined_path(wiki_dir, &file)?)?.map(|t| to_lf(&t)).unwrap_or_default();
-    Ok((rel, format!("{status}\n\n{text}")))
+    Ok(NoteParts { rel, text, status, audit })
 }
 
 pub fn queue_stats(wiki_dir: &Path) -> Value {

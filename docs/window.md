@@ -18,6 +18,10 @@ sections with BM25 on the server. Keyword search uses no model. The
 curator can add aliases to a page, so a search for `Portugal` can also
 find a page about Lisbon.
 
+For a changed fact, try asking for the current value or the value before
+a particular change. Search favors current sections for present-day
+questions. Subheadings inside History stay labeled as history.
+
 Hybrid search is optional. It sends page sections and queries to OpenRouter
 and an embedding provider. Requests ask for providers that neither collect
 nor retain the text. Review [data handling](../SECURITY.md) before enabling it.
@@ -108,6 +112,9 @@ cleanup or related correction, a shortcut can take you back up to two
 versions to an edit with sources. Those notes belong to the earlier edit.
 If the records or saved copies don’t match, the window shows *Source unavailable*.
 
+When a page has ended, check the date above the text. Follow **Replaced by**
+to the next page. The new page links back to the one it replaced.
+
 Right-click its title to copy a link such as `xenolith://page/weekend-studio`.
 Paste it into search and press Enter. The window also accepts
 `xenolith::/page/weekend-studio` and `xenolith://machine/local/pages/weekend-studio`.
@@ -125,13 +132,17 @@ stay as recorded.
 ## History and sessions
 
 Open History to see notes and page changes by day. Select an entry to
-read the text and follow links to the affected pages.
+read the text. A filed note lists its own edits and proposals. Open an
+edit to see the version it produced, or follow a pending proposal to Inbox.
 
 Filter Sessions by project, app, topic or saved title. Open a session to
 see up to 100 recent successful memory calls in order. The owner can
 inspect shortened search terms, match counts, pages read and saved titles.
-Follow a save to its note when the link is available. Worker calls omit
-the search terms.
+Recent saves and reads shows up to four distinct items from the timeline.
+Links open pages and notes in the personal library. Project items show
+their space so a matching name can’t open the wrong page. Filter the
+timeline to isolate saves, misses, repeats or subagent calls. Subagent
+search terms stay private.
 
 <details>
 <summary>Why a session may cover several chats</summary>
@@ -150,8 +161,9 @@ repository name only while an indexed source still matches.
 
 In History, open Curator review. Two matching events can flag a pattern,
 such as duplicate notes, rejected or reversed edits, or searches with no
-matches. Check the notes before changing the rules. A missing result may
-mean nobody saved the fact.
+matches. For unsuccessful searches, open a linked session and choose
+No matches to see which terms missed. A missing result may mean nobody
+saved the fact.
 
 Choose `Use this guidance` to apply a listed rule across spaces. Compare
 the counts after the next filing batches. Disable the rule if it doesn't help.
@@ -166,6 +178,12 @@ and when they took effect.
 ## Inbox and settings
 
 Open Inbox to find notes waiting for filing or edits waiting for approval.
+Expand a change to read the proposal before deciding. Use **Page changed**
+to find proposals for pages edited since the curator drafted them.
+Bulk approval skips those cleanups and any that failed automatic approval.
+For automatic edits, open the saved versions to see what actually changed.
+**Can undo** shows changes eligible at the last check.
+
 Use Filing settings to pause filing, change approvals or schedule cleanup.
 
 In Settings, expand Connection details for the server address and memory

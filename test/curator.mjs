@@ -1048,6 +1048,12 @@ describe('the trust gate (M2)', () => {
       assert.equal(a.status, 'approved');
       assert.match(a.reasons[0], /external content/);
       assert.equal(a.undoable, true);
+      const compact = (await getJson(server.port, '/api/held?compact=1')).json.auto[0];
+      assert.equal(compact.undoable, a.undoable);
+      assert.equal(compact.diff, undefined);
+      assert.equal(compact.notes, undefined);
+      const actual = (await getJson(server.port, '/api/revision?slug=' + a.slug + '&id=' + compact.version)).json;
+      assert.equal(actual.record.decision, 'auto');
       assert.ok(a.diff.some(([k, l]) => k === '+' && /Forum says Harbor moved/.test(l)), 'the Inbox can show what changed');
 
       assert.equal((await postJson(server.port, '/api/held', { batch: a.batch, index: a.index, action: 'undo' })).status, 401, 'needs the window header');

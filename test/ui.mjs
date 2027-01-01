@@ -271,6 +271,11 @@ describe('the /ui and /api endpoints', { timeout: 60_000 }, () => {
     assert.doesNotMatch(JSON.stringify(latest), /Private note body|Unapplied draft|\.history|Moved the endpoint/);
     assert.equal((await revision(latest.versions[1].id)).record.decision, 'cli');
     const edit = await revision(latest.earlier.id);
+    const filing = async id => (await req('GET', '/api/note?id=' + id)).json.filing;
+    const from = id => req('GET', url + '&id=' + latest.earlier.id + '&source=' + id);
+    assert.deepEqual((await filing(ids[0])).pages, [{slug, state:'filed', version:latest.earlier.id}]);
+    assert.equal((await from(ids[0])).status, 200);
+    assert.equal((await from(ids[2])).status, 404, 'a different page in the same batch');
     assert.deepEqual(edit.record.sources.map(n => n.id), ids.slice(0, 2));
     assert.doesNotMatch(JSON.stringify(edit), /Private note body/);
     assert.deepEqual(edit.diff.filter(row => row && row[0] !== ' '), [['-', texts[0]], ['+', texts[1]]]);
@@ -278,8 +283,10 @@ describe('the /ui and /api endpoints', { timeout: 60_000 }, () => {
     assert.equal((await revision('first')).record.sources[0].id, stamp(7));
     held(2, '', { decidedBy: 'owner', write: { slug, title: slug, action: 'patch', rel: page, newHash: 'draft', text: '', noteIds: [stamp(8)], reason: 'Approved edit' } });
     audit(stamp(8), { slug, held: true }, stamp(2));
+    assert.deepEqual((await filing(stamp(8))).pages, [{slug, state:'approved', version:latest.versions[1].id}]);
     assert.equal((await revision(latest.versions[1].id)).record.decision, 'window');
     save('.curator/done/2026/10/' + stamp(8) + '.md', 'Redacted');
+    assert.equal(await filing(stamp(8)), null);
     assert.equal((await revision()).earlier, null);
     audit(ids[1], direct, stamp(9));
     assert.equal((await revision(latest.earlier.id)).record, null, 'ambiguous batches');
@@ -290,5 +297,17 @@ describe('the /ui and /api endpoints', { timeout: 60_000 }, () => {
     assert.equal((await req('GET', '/api/revision?slug=..%2Fx')).status, 400);
     fs.unlinkSync(path.join(wikiDir, page));
     assert.equal((await req('GET', url)).status, 404);
+  });
+
+  test('replacement links use explicit slugs and only ended pages', async () => {
+    const write = (slug, fields) => fs.writeFileSync(path.join(wikiDir, 'pages', slug + '.md'),
+      '---\ntitle: Transfer\n' + fields + '\n---\n\n# Transfer');
+    write('transfer', 'type: project');
+    write('old-transfer', 'ended: 2026-03-01\nreplaced_by: ["transfer"]');
+    write('other-transfer', 'replaced_by: ["transfer"]');
+    const page = async slug => (await req('GET', '/api/page?slug=' + slug)).json;
+    assert.deepEqual((await page('transfer')).replaces, ['old-transfer']);
+    assert.deepEqual((await page('old-transfer')).replacedBy, ['transfer']);
+    assert.equal((await page('other-transfer')).replacedBy, undefined);
   });
 });

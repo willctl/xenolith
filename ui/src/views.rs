@@ -1,4 +1,6 @@
+mod inbox;
 mod revisions;
+pub use inbox::inbox;
 mod sessions;
 use crate::{
     icons::icon,
@@ -62,6 +64,14 @@ fn back() -> String {
 fn chip(p: &V) -> String {
     let kind = e(&p["type"]);
     format!(r#"<span class="chip type-{kind}">{kind}</span>"#)
+}
+/// Compact navigation row. A missing or out-of-space destination stays plain text.
+fn related(symbol: &str, title: &str, caption: &str, href: Option<&str>) -> String {
+    let body = format!(r#"<span>{}</span><div><strong>{}</strong><small>{}</small></div>"#, icon(symbol), esc(title), esc(caption));
+    match href {
+        Some(link) => format!(r#"<a class="related" href="{}">{body}{}</a>"#, esc(link), icon("open")),
+        None => format!(r#"<div class="related">{body}</div>"#),
+    }
 }
 fn url(kind: &str, id: &str) -> String {
     let route = match kind {
@@ -147,6 +157,18 @@ fn filters(options: &[(&str, String)], active: &str) -> String {
     }
     h + "</div>"
 }
+
+/// Filter the rows already on screen. Counts apply to this sample only.
+fn slices(total: usize, choices: &[(&str, &str, usize)]) -> String {
+    if !choices.iter().any(|(_, _, n)| *n > 0 && *n < total) {
+        return String::new();
+    }
+    let mut h = String::from(r#"<div class="filters counted" role="group" aria-label="Show only">"#);
+    for (id, label, n) in std::iter::once(("all", "All", total)).chain(choices.iter().copied().filter(|(_, _, n)| *n > 0 && *n < total)) {
+        write!(h, r#"<button class="filter" data-action="narrow" data-slice="{id}" aria-pressed="{}"><span>{label}</span><b>{n}</b></button>"#, id == "all").unwrap();
+    }
+    h + "</div>"
+}
 // Topographic lines echo the cut faces of the crystal. The pattern is decorative.
 fn heading(title: &str, caption: &str) -> String {
     let mut lines = String::new();
@@ -190,8 +212,12 @@ pub fn detail(p: &V, list: &[V], note: bool) -> String {
     let mut h = format!("<div class=\"backbar\">{}<span class=\"grow\"></span>", back());
     h += "</div><div class=\"page-head\"><div class=\"page-kicker\">";
     if note {
-        h += if p["filed"] == true { "Filed note" } else { "In inbox" };
-        h += &format!(" · App · {} · Source · {}", e(&p["app"]), e(&p["source"]));
+        h += if p["filed"] == true { "Filed note" } else { "Note" };
+        for key in ["app", "source"] {
+            if !s(&p[key]).is_empty() {
+                write!(h, " · {}", e(&p[key])).unwrap();
+            }
+        }
     } else {
         h += &chip(p);
     }
@@ -207,10 +233,18 @@ pub fn detail(p: &V, list: &[V], note: bool) -> String {
     };
     h += &format!("</div><h1>{title}</h1><p class=\"lede\">{}</p>", e(&p["summary"]));
     if note {
-        h += &format!("Saved {}", date(&p["submitted"]));
-        h += &render(s(&p["status"]), list);
+        if !s(&p["submitted"]).is_empty() {
+            h += &format!(r#"<div class="page-meta">Saved {}</div>"#, date(&p["submitted"]));
+        }
+        if !s(&p["status"]).is_empty() {
+            write!(h, "<p>{}</p>", e(&p["status"])).unwrap();
+        }
     } else {
-        h += &format!("<div class=\"page-meta\">Updated {} {} · {} words", date(&p["updated"]), e(&p["updatedBy"]), e(&p["words"]));
+        h += r#"<div class="page-meta">"#;
+        if !s(&p["updated"]).is_empty() {
+            write!(h, "Updated {} {} · ", date(&p["updated"]), e(&p["updatedBy"])).unwrap();
+        }
+        write!(h, "{} words", e(&p["words"])).unwrap();
         let n = arr(&p["history"]).len();
         let label = if n == 0 { "Page source".into() } else { format!("Page history <b>{}</b>", n + 1) };
         h += &format!(r##"<a class="change-link" href="#/changes/{}">{} {label}</a>"##, e(&p["slug"]), icon("revisions"));
@@ -218,7 +252,9 @@ pub fn detail(p: &V, list: &[V], note: bool) -> String {
     }
     let body = s(&p["body"]);
     let body = body.strip_prefix(&format!("# {}\n", s(&p["title"]))).unwrap_or(body);
-    h += &format!("</div><article class=\"md\">{}</article>", render(body, list));
+    h += "</div>";
+    h += &revisions::connections(p, list);
+    h += &format!("<article class=\"md\">{}</article>", render(body, list));
     for (key, name) in [("backlinks", "Linked from"), ("links", "Links to")] {
         if !arr(&p[key]).is_empty() {
             h += &format!("<h3 class=\"section-label\">{name}</h3><div class=\"link-chips\">");
@@ -437,154 +473,6 @@ pub fn ask(a: &V, list: &[V], status: &V, id: &str) -> String {
 fn controls(owner: bool) -> &'static str {
     if owner { "" } else { "disabled" }
 }
-fn decision(item: &V, action: &str) -> V {
-    json!({"batch":item["batch"],"index":item["index"],"action":action})
-}
-pub fn inbox(boxed: &V, held: &V, status: &V, owner: bool, list: &[V]) -> String {
-    let mut h = String::from("<div class=\"list\">");
-    h += &heading("Inbox", "Review changes and track notes waiting to be filed.");
-    let pause = boxed["paused"] == true;
-    let stopped = status["curator"]["running"] == false;
-    let failed = arr(&boxed["notes"]).iter().any(|n| n["status"] == "dead") || status["queue"]["dead"].as_u64().unwrap_or(0) > 0;
-    if pause || stopped || failed {
-        let message = if pause {
-            "Filing is paused."
-        } else if stopped {
-            "Filing stopped. The curator will pick up waiting notes when it restarts."
-        } else {
-            "Some notes could not be filed."
-        };
-        write!(h, r#"<div class="card filing"><strong class="grow">{message}</strong>"#).unwrap();
-        if stopped || !owner {
-            h += &btn("Open settings", "status", V::Null);
-        }
-        if pause && owner {
-            h += &btn("Resume", "curator", json!({"paused":false}));
-        }
-        if failed && owner {
-            h += &btn("Retry failed", "curator", json!({"retry":true}));
-        }
-        h += "</div>";
-    }
-    if !owner {
-        h += "<p class=\"muted\">Open Xenolith from the tray to decide changes and edit settings.</p>";
-    }
-    let mut settings = String::from(r#"<details class="card filing-settings"><summary>Filing settings</summary>"#);
-    if owner && !pause && !stopped {
-        settings += &btn("Pause filing", "curator", json!({"paused":true}));
-    }
-
-    let cleanup = &status["cleanup"];
-    settings += &format!("<fieldset class=\"card\" {}><strong>Change approval · {}</strong><p>{}</p>", controls(owner), e(&held["approvals"]), e(&held["approvalsProblem"]));
-    for (id, name) in [("manual", "Ask me first"), ("auto", "Automatic")] {
-        if held["approvals"] != id {
-            settings += &btn(name, "settings", json!({"approvals":id}));
-        }
-    }
-    settings += &format!(
-        r#"</fieldset><fieldset class="card"><details id="schedule-editor"><summary>Cleanup · {}</summary><p>{} {}</p>
- <label>Frequency<select id="preset"><option value="custom">Custom schedule</option><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="off">Off</option></select></label>
- <label>Time<input id="clock" type="time" value="03:00"></label><label>Day<select id="weekday">"#,
-        e(&cleanup["description"]),
-        e(&cleanup["problem"]),
-        date(&cleanup["next"])
-    );
-    for (i, day) in ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].iter().enumerate() {
-        settings += &format!("<option value=\"{}\">{day}</option>", (i + 1) % 7);
-    }
-    settings += &format!(
-        r#"</select></label><label>Custom cron<input id="cron" value="{}"></label><p id="preview"></p><button class="btn" data-action="preview">Preview</button><button class="btn" data-action="schedule">Save</button></details></fieldset>"#,
-        e(&cleanup["schedule"])
-    );
-    settings += "</details>";
-    if !s(&held["approvalsProblem"]).is_empty() || !s(&cleanup["problem"]).is_empty() {
-        h += "<p class=\"bad\">Check filing settings for approval or cleanup issues.</p>";
-    }
-    h += &settings;
-    let clean: Vec<_> = arr(&held["changes"]).iter().filter(|c| c["kind"] == "lint").map(|c| decision(c, "approve")).collect();
-    if owner && clean.len() > 1 {
-        h += &btn(&format!("Approve {} cleanups", clean.len()), "bulk", V::Array(clean));
-    }
-    for (kind, title) in [("forget", "Removal requests"), ("changes", "Review changes"), ("auto", "Applied automatically")] {
-        if arr(&held[kind]).is_empty() {
-            continue;
-        }
-        h += &format!("<h3 class=\"section-label\">{title}</h3>");
-        for c in arr(&held[kind]) {
-            h += "<div class=\"card held-card\">";
-            if kind == "forget" {
-                h += &format!("<strong>Forget “{}” · {} matches</strong>", e(&c["text"]), e(&c["matches"]));
-                for file in arr(&c["files"]) {
-                    h += &format!("<p>{} {}</p>", e(&file["rel"]), e(&file["sample"]));
-                }
-            } else {
-                h += &format!(
-                    r##"<div class="card-head"><a class="card-title" href="#/page/{}">{}</a><span class="chip">{}</span></div>"##,
-                    e(&c["slug"]),
-                    e(&c["title"]),
-                    e(&c["action"])
-                );
-                for why in arr(&c["reasons"]) {
-                    h += &format!("<p>{}</p>", e(why));
-                }
-                for n in arr(&c["notes"]) {
-                    h += &format!(r##"<a class="tag" href="#/note/{}">{} · {}</a>"##, e(&n["id"]), e(&n["app"]), e(&n["source"]));
-                }
-                if c["stale"] == true {
-                    h += "<p>The page changed since this proposal.</p>";
-                }
-                h += &format!("<p>{} {} {}</p><div class=\"diff\">", e(&c["reason"]), e(&c["autoFailed"]), e(&c["status"]));
-                for v in arr(&c["header"]) {
-                    h += &format!("<div class=\"diff-line d-add\">+ {}</div>", e(v));
-                }
-                for d in arr(&c["diff"]) {
-                    h += &format!(
-                        "<div class=\"diff-line d-{}\">{} {}</div>",
-                        match s(&d[0]) {
-                            "+" => "add",
-                            "-" => "del",
-                            _ => "ctx",
-                        },
-                        e(&d[0]),
-                        e(&d[1])
-                    );
-                }
-                h += "</div>";
-            }
-            if owner {
-                if kind == "auto" {
-                    if c["undoable"] == true {
-                        h += &btn("Undo", "held", decision(c, "undo"));
-                    }
-                } else {
-                    let endpoint = if kind == "forget" { "forget" } else { "held" };
-                    h += &btn(if kind == "forget" { "Redact" } else { "Approve" }, endpoint, decision(c, "approve"));
-                    h += &btn("Reject", endpoint, decision(c, "reject"));
-                    if kind == "changes" {
-                        h += &btn("Refile", "held", decision(c, "refile"));
-                    }
-                }
-            }
-            h += "</div>";
-        }
-    }
-    h += "<h3 class=\"section-label\">Notes</h3>";
-    if arr(&boxed["notes"]).is_empty() {
-        h += "<p>No notes waiting.</p>";
-    }
-    for n in arr(&boxed["notes"]) {
-        let state = match s(&n["status"]) {
-            "pending" => "Waiting to file",
-            "dead" => "Filing failed",
-            "filed" => "Filed",
-            other => other,
-        };
-        let retries = n["attempts"].as_u64().filter(|a| *a > 0).map(|a| format!("<span>Attempts {a}</span>")).unwrap_or_default();
-        write!(h,r##"<article class="card note-card"><div class="card-head"><a class="card-title" href="#/note/{}">{}</a><span class="chip">{}</span></div><div class="md small-md clamp">{}</div><div class="card-meta"><span>Saved by {}<span class="app-kind"> (app)</span></span><span>Saved {}</span>{retries}</div><p class="bad">{}</p></article>"##,e(&n["id"]),e(&n["title"]),esc(state),render(s(&n["body"]),list),e(&n["app"]),date(&n["submitted"]),e(&n["lastError"])).unwrap();
-    }
-    h + "</div>"
-}
-
 fn human_label(key: &str) -> String {
     let mut out = String::new();
     for (idx, c) in key.chars().enumerate() {
@@ -772,8 +660,10 @@ pub fn reflect(data: &V, filter: &str) -> String {
         return h + &sessions::list(data);
     }
     h += r#"<section class="reflection">"#;
-    h += "<h3>How the curator can improve</h3><p>Review recurring patterns across spaces. Enabling guidance changes future filing instructions. Existing pages and approval settings stay as they are.</p>";
-    for rule in arr(&data["rules"]) {
+    h += "<h3>Filing patterns</h3><p>Guidance applies to future filing. It leaves existing pages and approvals alone.</p>";
+    let mut rules = arr(&data["rules"]).iter().collect::<Vec<_>>();
+    rules.sort_unstable_by_key(|rule| (rule["suggested"] != true, rule["enabled"] != true));
+    for rule in rules {
         let on = rule["enabled"] == true;
         let state = if on {
             "In use"
@@ -785,14 +675,21 @@ pub fn reflect(data: &V, filter: &str) -> String {
         let counts = |v: &V| if v[1] == 0 { "No data yet".to_owned() } else { format!("{} of {}", e(&v[0]), e(&v[1])) };
         write!(
             h,
-            r#"<article class="card" data-active="{on}"><div class="model-heading"><h3>{}</h3><span>{state}</span></div><p>{} · {}</p>"#,
+            r#"<article class="card" data-active="{on}" data-suggested="{}"><div class="model-heading"><h3>{}</h3><span>{state}</span></div><p>{} · {}</p>"#,
+            rule["suggested"] == true,
             e(&rule["title"]),
             e(&rule["unit"]),
             if on { format!("Before {} · Since enabling {}", counts(&rule["before"]), counts(&rule["after"])) } else { counts(&rule["before"]) }
         )
         .unwrap();
+        if rule["id"] == "miss" {
+            for row in arr(&data["sessions"]).iter().filter(|r| r["parentMiss"] == true).take(3) {
+                write!(h, r##"<a class="change-link" href="#/history/sessions/{}">{} {} · {}</a>"##, e(&row["id"]), icon("search"), sessions::title(row), date(&row["last"]))
+                    .unwrap();
+            }
+        }
         let action = btn(if on { "Disable guidance" } else { "Use this guidance" }, "guidance", json!({"id":rule["id"],"enable":!on}));
-        write!(h, "<blockquote>{}</blockquote>{action}</article>", e(&rule["text"])).unwrap();
+        write!(h, "<details><summary>Review guidance</summary><blockquote>{}</blockquote>{action}</details></article>", e(&rule["text"])).unwrap();
     }
     h + "<p>Sampled from the latest 4 MiB of activity within 14 days. Counts describe the sample.</p></section>"
 }

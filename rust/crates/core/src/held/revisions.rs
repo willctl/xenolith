@@ -3,6 +3,40 @@
 use super::*;
 use std::collections::BTreeMap;
 
+pub(super) fn version(history: Option<&str>) -> String {
+    history.map(|rel| hash_text(rel, 16)).unwrap_or_else(|| "first".into())
+}
+
+/// Follow one note's own audit. Read at most its decision file. The revision
+/// endpoint checks the selected edit and its sources again when opened.
+pub fn filing(root: &Path, id: &str, note: &inbox::NoteParts) -> Option<Value> {
+    let a = &note.audit;
+    let batch = a["batch"].as_str().filter(|b| is_note_id(b))?;
+    if a["id"] != id || a["note"]["hash"] != hash_text(&note.text, 16) {
+        return None;
+    }
+    let changes = a["changes"].as_array()?;
+    let held = changes.iter().any(|c| c["held"] == true).then(|| load_any(root, batch)).flatten();
+    let mut pages = vec![];
+    for change in changes {
+        let slug = change["slug"].as_str().filter(|s| SLUG_RE.is_match(s))?;
+        let (state, revision) = if change["held"] == true {
+            let mut matches = held.iter().flat_map(|(_, f)| &f.changes).filter(|c| c.held.write.slug == slug && c.held.write.note_ids.iter().any(|n| n == id));
+            match (matches.next(), matches.next()) {
+                (Some(c), None) if matches!(c.status.as_str(), "approved" | "undone") && c.applied_hash.is_some() => (c.status.as_str(), Some(version(c.replaced.as_deref()))),
+                (Some(c), None) => (c.status.as_str(), None),
+                _ => ("unknown", None),
+            }
+        } else if change["newHash"].is_string() && change.get("history").is_some() {
+            ("filed", Some(version(change["history"].as_str())))
+        } else {
+            ("unknown", None)
+        };
+        pages.push(json!({"slug":slug,"state":state,"version":revision}));
+    }
+    Some(json!({"at":a["at"].as_str(),"reason":take_chars(&one_line(a["reason"].as_str().unwrap_or_default()),360),"pages":pages}))
+}
+
 struct Edit {
     batch: String,
     kind: String,
@@ -184,8 +218,8 @@ pub fn detail(root: &Path, slug: &str, history: &[Value], id: &str) -> Option<Va
     }
     let current = read_if_exists(&page_file(root, slug).ok()?).ok()??;
     let title = wiki::page_from_text(slug, &current, 0).title;
-    let mut list: Vec<_> = history.iter().map(|h| json!({"id":hash_text(h["file"].as_str().unwrap_or_default(),16),"at":h["at"]})).collect();
-    list.push(json!({"id":"first"}));
+    let mut list: Vec<_> = history.iter().map(|h| json!({"id":version(h["file"].as_str()),"at":h["at"]})).collect();
+    list.push(json!({"id":version(None)}));
     let index = list.iter().position(|v| id.is_empty() || v["id"] == id)?;
     let snapshot = |i: usize| read_history(root, slug, history.get(i)?["file"].as_str()?).ok().flatten();
     let after = if index == 0 { current } else { snapshot(index - 1)? };
