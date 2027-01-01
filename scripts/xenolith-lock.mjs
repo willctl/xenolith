@@ -45,6 +45,8 @@ const ONLY_XENOLITH = [
   { name: "foldhash", features: /^(default|std)$/, why: "the tray's webview (wry, through dom_query): a seed per process for its hashers, which no library's results depend on" },
   { name: "stable_deref_trait", features: /^(alloc|default|std)$/, why: "the tray's webview (wry, through servo_arc): the trait for Box, Vec and String too" },
   { name: "toml_datetime", features: /^serde$/, why: "Xenolith's own TOML (the CLI's Codex config) and embed-resource's build script" },
+  { name: "toml_edit", features: /^display$/, why: "Xenolith's own TOML (the CLI's edits of Grok's config); the libraries reach it only through proc-macro-crate, which reads Cargo.toml at build time" },
+  { name: "toml_writer", features: /^(alloc|default|std)$/, why: "what toml_edit writes with" },
 ];
 
 function cargo(args, cwd) {

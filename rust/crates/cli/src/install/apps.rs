@@ -297,5 +297,6 @@ pub fn check(p: &Places) -> Vec<App> {
         out.push(App { name: "Codex and ChatGPT", problem: codex(p, version) });
     }
     out.extend(p.claude_desktop_configs().iter().map(|c| App { name: "Claude desktop", problem: desktop(p, c) }));
+    out.extend(super::grok::check(p).into_iter().map(|(name, problem)| App { name, problem }));
     out
 }

@@ -88,6 +88,8 @@ folder in your home. On Windows:
 | `~/.codex/config.toml` | Codex plugin registration and optional MCP tool approval under `plugins."xenolith@xenolith-local"` |
 | `~/.agents/plugins/marketplace.json`, `~/.codex/hooks.json` | Existing personal marketplace entries and matching hook pairs stay in place on update |
 | `~/.codex/AGENTS.md`, `~/.claude/CLAUDE.md` | Only existing managed `XENOLITH` blocks are refreshed |
+| `~/.cursor/plugins/local/xenolith/` | The plugin for [Grok Build's desktop app](install.md#grok-build), when Claude Code has none for it |
+| `~/.grok/plugins/xenolith/`, `~/.grok/config.toml` | The plugin for the `grok` command, its entry in `plugins.enabled` and optional tool approval in `permission.allow`. `GROK_HOME` moves both. |
 | `claude_desktop_config.json` (MSIX: `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude`) | `mcpServers.xenolith` for ordinary Claude desktop chats |
 
 On Linux the same files go to the XDG folders (`~/.config/xenolith`,

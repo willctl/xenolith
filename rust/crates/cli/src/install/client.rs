@@ -6,13 +6,17 @@
 //! `xenolith install` keep them.
 
 use super::places::Places;
-use super::{InstallError, Opts, Ready, Results, apps, created_list, disconnect_apps, info, load_state, replace_file, step, sys, to_json, warn, with_env, write_lf};
+use super::{InstallError, Opts, Ready, Results, apps, created_list, disconnect_apps, grok, info, load_state, replace_file, step, sys, to_json, warn, with_env, write_lf};
 use crate::remote::{self, APPS, MAIN};
 use serde_json::{Value, json};
 use std::path::Path;
 use xenolith_core::paths::AppPaths;
 
 pub const MODE: &str = "client";
+
+const CLAUDE_DESKTOP: &str = "Claude desktop";
+/// Apps that can't show who is calling: an automatic project pairing is not for them.
+const NEED_PAIRING: [&str; 3] = [CLAUDE_DESKTOP, grok::APP, grok::COMMAND];
 
 /// The server this computer is a client of.
 pub fn server() -> Option<String> {
@@ -104,8 +108,11 @@ pub fn install(o: &Opts, mut p: Places, child_env: &[(String, String)], mut stat
         disconnect_apps(&windows_places(o, &p, &state)?, o, &state["windows"], &created)?;
         state["windows"] = Value::Null;
     }
-    if !desktop && [Some(&p), win.as_ref()].into_iter().flatten().any(|x| !x.claude_desktop_configs().is_empty()) {
-        res.note("Claude desktop", "manual", format!("needs a pairing of its own: xenolith remote connect {url} --app, then xenolith install"));
+    if !desktop {
+        let here = |name: &str, p: &Places| if name == CLAUDE_DESKTOP { !p.claude_desktop_configs().is_empty() } else { grok::found(p).contains(&name) };
+        for name in NEED_PAIRING.into_iter().filter(|name| [Some(&p), win.as_ref()].into_iter().flatten().any(|p| here(name, p))) {
+            res.note(name, "manual", format!("needs a pairing of its own: xenolith remote connect {url} --app, then xenolith install"));
+        }
     }
 
     step(&last.to_string(), "Self-test");
@@ -155,7 +162,7 @@ pub fn doctor(url: &str, json_out: bool, sandbox: Option<std::path::PathBuf>) ->
     p.mcp_hooks = main.as_ref().is_some_and(|m| m.projects);
     let needs_pairing = p.mcp_hooks && app.is_none();
     let explain = |a: &mut apps::App| {
-        if needs_pairing && a.name == "Claude desktop" {
+        if needs_pairing && NEED_PAIRING.contains(&a.name) {
             a.problem = Some(format!("not connected. It needs a pairing of its own: xenolith remote connect {url} --app, then xenolith install"));
         }
     };

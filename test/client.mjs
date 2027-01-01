@@ -18,7 +18,7 @@ import { enrollTest, rustBin, startService, testOwner } from './impl.mjs';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 const skip = process.platform !== 'linux' && 'needs Linux curl and shell stand-ins';
-const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(XENOLITH_|XDG_|CODEX_HOME|CLAUDE_CONFIG_DIR|WSL)/.test(k)));
+const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(XENOLITH_|XDG_|CODEX_HOME|CLAUDE_CONFIG_DIR|GROK_HOME|WSL)/.test(k)));
 const json = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const temp = (name) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `xenolith-${name}-`)));
 const homeEnv = (home) => ({ ...clean, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), XDG_DATA_HOME: path.join(home, '.local/share'), XDG_STATE_HOME: path.join(home, '.local/state'), XDG_CACHE_HOME: path.join(home, '.cache') });
@@ -35,6 +35,7 @@ describe('a client of a hosted library', { skip, timeout: 120_000 }, () => {
   const program = path.join(sb, '.local/share/xenolith/runtime/xenolith');
   const settings = path.join(sb, '.config/xenolith');
   const desktop = path.join(win, 'AppData/Local/Claude-Data/claude_test/claude_desktop_config.json');
+  const grok = path.join(win, '.grok/config.toml');
   let server, origin, env, code;
 
   // An app's command: it keeps the plugin it is given in its own cache, as the real ones do.
@@ -71,6 +72,9 @@ exit 0
   before(async () => {
     for (const d of [sb, path.join(sb, '.claude'), path.join(sb, '.codex'), path.join(win, '.claude'), path.join(win, '.codex'), path.dirname(desktop)]) fs.mkdirSync(d, { recursive: true });
     fs.writeFileSync(desktop, '{"mcpServers":{"other":{"command":"x"}}}');
+    fs.mkdirSync(path.join(sb, '.cursor/plugins'), { recursive: true });
+    fs.mkdirSync(path.join(win, '.grok'));
+    fs.writeFileSync(grok, '[ui]\n');
     for (const name of ['claude', 'codex']) {
       app(path.join(sb, 'bin', name), sb, false);
       app(path.join(win, 'bin', `${name}.exe`), win, true);
@@ -129,6 +133,10 @@ exit 0
     // Claude desktop can't show who is calling, so this pairing isn't for it.
     assert.match(r.stdout, /manual\s+Claude desktop: needs a pairing of its own/);
     assert.deepEqual(Object.keys(json(desktop).mcpServers), ['other']);
+    for (const name of ['Grok Build', 'Grok Build command line']) assert.match(r.stdout, new RegExp(`manual\\s+${name}: needs a pairing of its own`));
+    assert.match(doctor().apps.find((a) => a.name === 'Grok Build').problem, /^not connected\. It needs a pairing of its own/);
+    assert.ok(!fs.existsSync(path.join(sb, '.cursor/plugins/local')) && !fs.existsSync(path.join(win, '.grok/plugins')));
+    assert.equal(fs.readFileSync(grok, 'utf8'), '[ui]\n');
   });
 
   test('every app starts the same command and gets its own access', async () => {
@@ -160,6 +168,11 @@ exit 0
     assert.doesNotMatch(r.stdout, /no Claude desktop config folder/, 'Claude desktop is on the Windows side alone');
     const entry = { command: 'wsl.exe', args: ['-d', 'Test', '--exec', program, 'serve'] };
     assert.deepEqual(json(desktop).mcpServers.xenolith, entry);
+    // Grok Build's copies have no access check for Claude Code's calls, and start the same client.
+    assert.deepEqual(json(path.join(win, '.grok/plugins/xenolith/.mcp.json')).mcpServers.xenolith, entry);
+    const own = path.join(sb, '.cursor/plugins/local/xenolith');
+    assert.deepEqual(json(path.join(own, '.mcp.json')).mcpServers.xenolith, { command: program, args: ['serve'] });
+    assert.deepEqual(Object.keys(json(path.join(own, 'hooks/hooks.json')).hooks).sort(), ['SessionStart', 'Stop']);
     // Windows' own path to wsl.exe is the same client: nothing to do while Claude desktop runs.
     const saved = fs.readFileSync(desktop, 'utf8');
     fs.writeFileSync(desktop, JSON.stringify({ mcpServers: { other: { command: 'x' }, xenolith: { ...entry, command: 'C:\\Windows\\System32\\wsl.exe' } } }));
@@ -274,7 +287,7 @@ exit 0
     assert.equal(d.server, `${origin}/mcp`);
     const problems = Object.fromEntries(d.apps.map((a) => [a.name, a.problem]));
     const review = 'Review and approve both Xenolith hooks with /hooks in Codex.';
-    assert.deepEqual(problems, { 'Claude Code': null, 'Codex and ChatGPT': review, 'Windows: Claude Code': null, 'Windows: Codex and ChatGPT': review, 'Windows: Claude desktop': null });
+    assert.deepEqual(problems, { 'Claude Code': null, 'Codex and ChatGPT': review, 'Grok Build': null, 'Windows: Claude Code': null, 'Windows: Codex and ChatGPT': review, 'Windows: Claude desktop': null, 'Windows: Grok Build command line': null });
     for (const root of [sb, win]) fs.appendFileSync(path.join(root, '.codex/config.toml'), ['session_start', 'stop'].map((e) => `\n[hooks.state."xenolith@xenolith-local:plugin.json#hooks[0]:${e}:0:0"]\ntrusted_hash = "sha256:synthetic"\n`).join(''));
     d = doctor();
     assert.deepEqual([d.ok, d.status], [true, 0], JSON.stringify(d));
@@ -304,10 +317,12 @@ exit 0
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.deepEqual(json(desktop), { mcpServers: { other: { command: 'x' } } });
     assert.ok(!fs.existsSync(path.join(win, 'AppData/Local/Xenolith/marketplace')));
+    assert.ok(!fs.existsSync(path.join(win, '.grok/plugins/xenolith')));
+    assert.equal(fs.readFileSync(grok, 'utf8'), '[ui]\n');
     assert.ok(fs.existsSync(path.join(sb, '.local/share/xenolith/marketplace')));
     r = run(['uninstall', '--sandbox', sb]);
     assert.equal(r.status, 0, r.stdout + r.stderr);
-    assert.ok(!fs.existsSync(path.join(sb, '.local/share/xenolith/marketplace')));
+    assert.ok(!fs.existsSync(path.join(sb, '.local/share/xenolith/marketplace')) && !fs.existsSync(path.join(sb, '.cursor/plugins/local/xenolith')));
     assert.equal(json(path.join(sb, '.local/state/xenolith/install-state.json')).mode, null);
   });
 });

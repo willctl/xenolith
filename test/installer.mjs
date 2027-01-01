@@ -39,6 +39,13 @@ test('the installer: a sandboxed install merges into your files, re-runs as a no
     await fsp.mkdir(desktopDir, { recursive: true });
     const mine = '{\r\n  "mcpServers": {\r\n    "other": {\r\n      "command": "x"\r\n    }\r\n  }\r\n}\r\n';
     await fsp.writeFile(desktop, mine);
+    // Grok Build: its app's plugin folder, and the settings of the grok command.
+    const grokConfig = path.join(sb, '.grok', 'config.toml');
+    const grokMine = '# mine\r\n[ui]\r\nyolo = false # no\r\n';
+    await fsp.mkdir(path.join(sb, '.cursor', 'plugins'), { recursive: true });
+    await fsp.mkdir(path.dirname(grokConfig));
+    await fsp.writeFile(grokConfig, grokMine);
+    const grokCopies = [path.join(sb, '.cursor', 'plugins', 'local', 'xenolith'), path.join(sb, '.grok', 'plugins', 'xenolith')];
 
     let r = run('install');
     assert.equal(r.status, 0, r.stdout + r.stderr);
@@ -83,11 +90,21 @@ test('the installer: a sandboxed install merges into your files, re-runs as a no
     assert.match(mcp.mcpServers['xenolith'].command, /xenolith(\.exe)?$/);
     assert.match(JSON.parse(fs.readFileSync(path.join(rendered, 'hooks', 'hooks.json'), 'utf8')).hooks.SessionStart[0].hooks[0].command, / hook$/);
     assert.ok(fs.existsSync(path.join(sb, 'Xenolith', 'index.md')), 'the wiki is set up');
+    for (const copy of grokCopies) {
+      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(copy, '.mcp.json'), 'utf8')), mcp);
+      const { hooks } = JSON.parse(fs.readFileSync(path.join(copy, 'hooks', 'hooks.json'), 'utf8'));
+      assert.deepEqual(Object.keys(hooks).sort(), ['SessionStart', 'Stop']);
+      assert.match(hooks.Stop[0].hooks[0].command, / hook stop$/);
+      assert.ok(fs.existsSync(path.join(copy, 'skills', 'xenolith', 'SKILL.md')));
+    }
+    assert.equal(fs.readFileSync(grokConfig, 'utf8'), grokMine + '\r\n[plugins]\r\nenabled = ["xenolith"]\r\n\r\n[permission]\r\nallow = ["mcp__xenolith"]\r\n');
 
     r = run('install');
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /xenolith(\.exe)?: unchanged/);
     assert.match(r.stdout, /Session hooks are supplied by the plugins/);
+    assert.match(r.stdout, /ok\s+Grok Build: \S.*\(unchanged\)/);
+    assert.match(r.stdout, /ok\s+Grok Build command line: \S.*\(unchanged\)/);
 
     // While Claude desktop runs (in the sandbox: this file), its config is left alone. Nothing for you to
     // do when it already has this install's entry; a step for you when it does not.
@@ -117,6 +134,8 @@ test('the installer: a sandboxed install merges into your files, re-runs as a no
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.equal(fs.readFileSync(claudeMd, 'utf8'), '# Mine\n\nBe terse.\n', 'your text, without the block');
     assert.equal(fs.readFileSync(desktop, 'utf8'), mine, 'your config as it was');
+    assert.equal(fs.readFileSync(grokConfig, 'utf8'), grokMine, 'your Grok settings as they were');
+    for (const copy of grokCopies) assert.ok(!fs.existsSync(copy), copy);
     assert.ok(fs.existsSync(path.join(sb, 'Xenolith', 'index.md')), 'the wiki is never deleted');
     if(process.platform!=='win32'){
       await fsp.writeFile(alias,'existing command');
@@ -143,7 +162,7 @@ test('an app that says no, or never answers, does not keep the others from being
   const sb = fs.realpathSync.native(await fsp.mkdtemp(path.join(os.tmpdir(), 'xenolith-apps-')));
   const from = path.join(sb, 'payload');
   const bin = path.join(sb, 'bin');
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(XENOLITH_|XDG_|CODEX_HOME)/.test(k)));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(XENOLITH_|XDG_|CODEX_HOME|GROK_HOME)/.test(k)));
   // The folders a --sandbox install uses, on every system (install::environment).
   Object.assign(env, { HOME: sb, XDG_CONFIG_HOME: path.join(sb, '.config'), XDG_DATA_HOME: path.join(sb, '.local', 'share'), XDG_STATE_HOME: path.join(sb, '.local', 'state'), XDG_CACHE_HOME: path.join(sb, '.cache') });
   try {
@@ -244,6 +263,135 @@ exit 0`,
     // Turned off by the person: said, and left to them.
     await fsp.writeFile(path.join(sb, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'xenolith@xenolith-local': false } }));
     assert.equal(doctor()['Claude Code'], 'its Xenolith plugin is turned off');
+  } finally {
+    await fsp.rm(sb, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+test('Grok Build gets one copy of Xenolith, and what you set up yourself stays', { timeout: 120_000, skip: process.platform === 'win32' && 'the stand-in for Claude Code is a shell script' }, async () => {
+  const repo = fileURLToPath(new URL('..', import.meta.url));
+  const sb = fs.realpathSync.native(await fsp.mkdtemp(path.join(os.tmpdir(), 'xenolith-grok-')));
+  const from = path.join(sb, 'payload');
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(XENOLITH_|XDG_|CODEX_HOME|CLAUDE_CONFIG_DIR|GROK_HOME)/.test(k)));
+  Object.assign(env, { HOME: sb, XDG_CONFIG_HOME: path.join(sb, '.config'), XDG_DATA_HOME: path.join(sb, '.local', 'share'), XDG_STATE_HOME: path.join(sb, '.local', 'state'), XDG_CACHE_HOME: path.join(sb, '.cache') });
+  try {
+    for (const d of [from, path.join(sb, 'bin'), path.join(sb, '.cursor', 'plugins'), path.join(sb, '.grok', 'bin')]) await fsp.mkdir(d, { recursive: true });
+    for (const name of ['xenolith', 'xenolith-service', 'xenolith-tray']) await fsp.copyFile(path.join(path.dirname(rustBin()), name), path.join(from, name));
+    await fsp.cp(path.join(repo, 'dist', 'runtime', 'ui'), path.join(from, 'ui'), { recursive: true });
+    await fsp.cp(path.join(repo, 'dist', 'icons'), path.join(from, 'icons'), { recursive: true });
+    await fsp.writeFile(path.join(sb, '.grok', 'bin', 'grok'), '');
+    const xenolith = (...args) => spawnSync(path.join(from, 'xenolith'), [...args, '--sandbox', sb], { encoding: 'utf8', timeout: 60_000, env });
+    const install = (...args) => {
+      const r = xenolith('install', ...args);
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      return r.stdout;
+    };
+    const rendered = path.join(sb, '.local', 'share', 'xenolith', 'marketplace', 'plugins', 'xenolith');
+    const program = path.join(rendered, '..', '..', '..', 'runtime', 'xenolith');
+    const problems = () => Object.fromEntries(JSON.parse(spawnSync(program, ['doctor', '--json'], { encoding: 'utf8', env }).stdout).apps.map((a) => [a.name, a.problem]));
+    const own = path.join(sb, '.cursor', 'plugins', 'local', 'xenolith');
+    const command = path.join(sb, '.grok', 'plugins', 'xenolith');
+    const config = path.join(sb, '.grok', 'config.toml');
+    const settings = () => fs.readFileSync(config, 'utf8');
+
+    // Without Claude Code both get their own copy, and grok gets a config.toml.
+    install();
+    assert.deepEqual(problems(), { 'Grok Build': null, 'Grok Build command line': null });
+    assert.match(settings(), /enabled = \["xenolith"\][^]*allow = \["mcp__xenolith"\]/);
+
+    // The app loads Claude Code's plugin too, so its own copy goes. grok keeps one per name.
+    const cache = path.join(sb, '.claude', 'plugins', 'cache', 'x');
+    const list = path.join(sb, '.claude', 'plugins', 'installed_plugins.json');
+    const on = path.join(sb, '.claude', 'settings.json');
+    await fsp.mkdir(path.dirname(cache), { recursive: true });
+    await fsp.writeFile(
+      path.join(sb, 'bin', 'claude'),
+      `#!/bin/sh
+case "$2" in
+  install) rm -rf "${cache}"; cp -R "${rendered}" "${cache}"; printf '%s' '{"plugins":{"xenolith@xenolith-local":[{"scope":"user","installPath":"${cache}"}]}}' > "${list}"; printf '%s' '{"enabledPlugins":{"xenolith@xenolith-local":true}}' > "${on}" ;;
+  list) [ -f "${list}" ] && echo '[{"id":"xenolith@xenolith-local","installPath":"${cache}"}]' || echo '[]' ;;
+esac
+exit 0
+`,
+      { mode: 0o755 },
+    );
+    assert.match(install(), /ok\s+Grok Build: uses the Claude Code plugin/);
+    assert.ok(!fs.existsSync(own) && fs.existsSync(command));
+    const fine = { 'Claude Code': null, 'Grok Build': null, 'Grok Build command line': null };
+    assert.deepEqual(problems(), fine);
+    await fsp.cp(command, own, { recursive: true });
+    assert.match(problems()['Grok Build'], /loads Xenolith more than once/);
+    install();
+    assert.deepEqual(problems(), fine);
+
+    // Claude Code's plugin turned off is not there for the app.
+    await fsp.writeFile(on, '{"enabledPlugins":{"xenolith@xenolith-local":false}}');
+    assert.equal(problems()['Grok Build'], 'it has no xenolith plugin');
+    await fsp.rm(path.join(sb, '.claude'), { recursive: true });
+    await fsp.rm(path.join(sb, 'bin', 'claude'));
+    install('--no-approve');
+    assert.ok(fs.existsSync(own));
+    assert.doesNotMatch(settings(), /mcp__xenolith|permission/);
+    assert.match(settings(), /enabled = \["xenolith"\]/);
+    install('--approve');
+    assert.match(settings(), /allow = \["mcp__xenolith"\]/);
+
+    // A copy someone changed is replaced. A link, and another plugin of that name, are not.
+    await fsp.writeFile(path.join(own, '.mcp.json'), '{}');
+    assert.match(problems()['Grok Build'], /not this install's/);
+    install();
+    assert.equal(problems()['Grok Build'], null);
+    const checkout = path.join(sb, 'checkout');
+    await fsp.rename(own, checkout);
+    await fsp.symlink(checkout, own);
+    await fsp.rm(command, { recursive: true });
+    await fsp.mkdir(command);
+    await fsp.writeFile(path.join(command, 'plugin.json'), '{"name":"xenolith"}');
+    let said = install();
+    assert.match(said, /check\s+Grok Build: \S+ is not Xenolith's own copy/);
+    assert.match(said, /check\s+Grok Build command line: \S+ is not Xenolith's own copy/);
+    assert.ok(fs.lstatSync(own).isSymbolicLink());
+    assert.deepEqual(fs.readdirSync(command), ['plugin.json']);
+    await fsp.rm(own);
+    await fsp.rm(command, { recursive: true });
+
+    // Servers you added yourself stay, with no plugin beside them.
+    install();
+    assert.ok(fs.existsSync(own) && fs.existsSync(command));
+    await fsp.writeFile(path.join(sb, '.cursor', 'mcp.json'), '{"mcpServers":{"xenolith":{"command":"mine"}}}');
+    const entry = '[mcp_servers.xenolith]\ncommand = "mine"\n';
+    await fsp.writeFile(config, `${entry}\n[plugins]\nenabled = ["xenolith"]\n`);
+    assert.match(problems()['Grok Build command line'], /Keep one/);
+    said = install();
+    assert.match(said, /check\s+Grok Build: kept the xenolith server you added/);
+    assert.match(said, /check\s+Grok Build command line: kept the xenolith server you added/);
+    assert.ok(!fs.existsSync(own) && !fs.existsSync(command));
+    assert.equal(settings(), entry);
+    assert.deepEqual([problems()['Grok Build'], problems()['Grok Build command line']], [null, null]);
+    await fsp.rm(path.join(sb, '.cursor', 'mcp.json'));
+
+    // One from `grok plugin install` is enough.
+    await fsp.cp(path.join(repo, 'plugin'), path.join(sb, '.grok', 'installed-plugins', 'plugin-0123abcd'), { recursive: true });
+    await fsp.writeFile(config, '[plugins]\nenabled = ["xenolith"]\n');
+    assert.match(install(), /ok\s+Grok Build command line: kept the plugin you installed/);
+    assert.ok(!fs.existsSync(command));
+    assert.equal(problems()['Grok Build command line'], null);
+    await fsp.rm(path.join(sb, '.grok', 'installed-plugins'), { recursive: true });
+
+    // Turned off in grok: said, and left off.
+    const off = '[plugins]\ndisabled = ["user/0123abcd/xenolith"]\n';
+    await fsp.writeFile(config, off);
+    assert.match(install(), /check\s+Grok Build command line: its Xenolith plugin is turned off/);
+    assert.equal(settings(), off);
+    assert.equal(problems()['Grok Build command line'], 'its Xenolith plugin is turned off');
+
+    // Settings grok can't read stop its part alone.
+    await fsp.writeFile(config, 'not = = toml');
+    const r = xenolith('install');
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stderr, /1 app\(s\) could not be connected[^]*Grok Build command line: \S+config\.toml is not valid TOML/);
+    assert.match(r.stdout, /ok\s+Grok Build: /);
+    assert.equal(settings(), 'not = = toml');
   } finally {
     await fsp.rm(sb, { recursive: true, force: true, maxRetries: 5 });
   }

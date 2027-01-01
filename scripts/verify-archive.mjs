@@ -35,6 +35,7 @@ function sandboxEnv(home) {
     XDG_STATE_HOME: p('.local/state'),
     XDG_CACHE_HOME: p('.cache'),
     CODEX_HOME: p('.codex'),
+    GROK_HOME: p('.grok'),
   };
 }
 
