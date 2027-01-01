@@ -214,8 +214,8 @@ pub fn installed_at(xenolith: &Path) {
     let _ = INSTALLED.set(xenolith.to_path_buf());
 }
 
-/// `xenolith` as a person types it in a terminal: the installed one, or the one beside this program,
-/// since the installer puts it on nobody's PATH.
+/// `xenolith` as a person types it in a terminal: the installed one, or the one beside this program.
+/// It names the file, since the shell they have open may be older than the installer's PATH entry.
 pub fn xenolith() -> String {
     command_for(INSTALLED.get())
 }

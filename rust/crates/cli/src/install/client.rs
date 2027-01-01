@@ -120,7 +120,6 @@ pub fn install(o: &Opts, mut p: Places, child_env: &[(String, String)], mut stat
         info(&format!("Windows starts it: {}", w.launch.join(" ")));
     }
 
-    #[cfg(any(target_os = "linux", windows))]
     if let Err(InstallError(why)) = super::launcher::change(&p, &mut state, true, o.sandbox.is_some()) {
         warn(&why);
     }

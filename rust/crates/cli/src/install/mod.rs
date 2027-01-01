@@ -21,7 +21,6 @@
 pub(crate) mod apps;
 pub(crate) mod client;
 pub(crate) mod files;
-#[cfg(any(target_os = "linux", windows))]
 mod launcher;
 pub(crate) mod places;
 #[cfg(unix)]
@@ -514,7 +513,6 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     state["version"] = json!(xenolith_core::VERSION);
     state["mode"] = if server { json!("server") } else { Value::Null };
     state["keepService"] = json!(keep);
-    #[cfg(any(target_os = "linux", windows))]
     let available = match launcher::change(&p, &mut state, true, sandbox) {
         Ok(()) => true,
         Err(InstallError(why)) => {
@@ -544,7 +542,6 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     }
     if transport == "http" {
         println!("  Browser: http://127.0.0.1:{port}/ui/  (Settings → Connect a browser)");
-        #[cfg(any(target_os = "linux", windows))]
         if available {
             println!("  In a new login shell, run xenolith pair to get a one-time browser code.");
         } else {
@@ -1479,7 +1476,6 @@ fn uninstall(o: &Opts) -> Result<(), InstallError> {
     step("7", "Paste file");
     let _ = std::fs::remove_file(&p.paste);
 
-    #[cfg(any(target_os = "linux", windows))]
     if let Err(InstallError(why)) = launcher::change(&p, &mut state, false, sandbox) {
         warn(&why)
     }

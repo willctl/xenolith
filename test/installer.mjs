@@ -46,9 +46,12 @@ test('the installer: a sandboxed install merges into your files, re-runs as a no
     assert.match(r.stdout, /hook OK under/);
     const alias=path.join(sb,'.local','bin','xenolith');
     const userPath=path.join(sb,'user-path.txt');
-    if(process.platform==='linux'){
+    const mac=process.platform==='darwin';
+    const profile=path.join(sb,mac?'.zprofile':'.profile');
+    if(process.platform!=='win32'){
       assert.ok(fs.lstatSync(alias).isSymbolicLink());
-      const login=spawnSync('/bin/sh',['-c','. "$HOME/.profile" && xenolith --version'],{env:{HOME:sb,PATH:'/usr/bin:/bin'},encoding:'utf8'});
+      const [shell,...args]=mac?['/bin/zsh','-lc','xenolith --version']:['/bin/sh','-c','. "$HOME/.profile" && xenolith --version'];
+      const login=spawnSync(shell,args,{env:{HOME:sb,PATH:'/usr/bin:/bin'},encoding:'utf8'});
       assert.equal(login.status,0,login.stderr);
     }
     if(process.platform==='win32')assert.ok(fs.readFileSync(userPath,'utf8').endsWith('runtime'));
@@ -106,16 +109,16 @@ test('the installer: a sandboxed install merges into your files, re-runs as a no
     await fsp.rm(running);
 
     r = run('uninstall');
-    if(process.platform==='linux'){
+    if(process.platform!=='win32'){
       assert.equal(fs.existsSync(alias),false);
-      assert.ok(!fs.readFileSync(path.join(sb,'.profile'),'utf8').includes('Xenolith CLI'));
+      assert.ok(!fs.readFileSync(profile,'utf8').includes('Xenolith CLI'));
     }
     if(process.platform==='win32')assert.equal(fs.readFileSync(userPath,'utf8'),'');
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.equal(fs.readFileSync(claudeMd, 'utf8'), '# Mine\n\nBe terse.\n', 'your text, without the block');
     assert.equal(fs.readFileSync(desktop, 'utf8'), mine, 'your config as it was');
     assert.ok(fs.existsSync(path.join(sb, 'Xenolith', 'index.md')), 'the wiki is never deleted');
-    if(process.platform==='linux'){
+    if(process.platform!=='win32'){
       await fsp.writeFile(alias,'existing command');
       assert.equal(run('install').status,0);
       assert.equal(run('uninstall').status,0);
