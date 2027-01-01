@@ -219,11 +219,30 @@ pub fn mcp_stdio(agent: &Path, env_clear_xenolith: bool) -> Result<McpCheck, Str
     Ok(summarize(&init, &tools, &start))
 }
 
+/// Asks until there is an answer, or `patience` runs out.
+fn keep_asking<T>(patience: Duration, pause: Duration, mut ask: impl FnMut() -> Option<T>) -> Option<T> {
+    let deadline = Instant::now() + patience;
+    loop {
+        let answer = ask();
+        if answer.is_some() || Instant::now() >= deadline {
+            return answer;
+        }
+        std::thread::sleep(pause);
+    }
+}
+
+/// How long the self-test waits for the service. The install has just restarted it, and on a busy
+/// computer its first answers can take longer than `verified` gives one.
+const SERVICE_PATIENCE: Duration = Duration::from_secs(30);
+
 fn post(port: u16, body: &str, sid: Option<&str>) -> Result<(Option<String>, Value), String> {
+    // Before connecting: the service closes a connection that stays idle while this waits.
+    let k = keep_asking(SERVICE_PATIENCE, Duration::from_millis(500), || xenolith_core::owner::verified(port))
+        .ok_or_else(|| format!("the service on port {port} did not prove within {} seconds that it is this install's", SERVICE_PATIENCE.as_secs()))?
+        .key;
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     let mut s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(4)).map_err(|e| e.to_string())?;
     let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
-    let k = xenolith_core::owner::verified(port).ok_or("Cannot verify service")?.key;
     let session = sid.map(|v| format!("Mcp-Session-Id: {v}\r\nMcp-Protocol-Version: 2025-06-18\r\n")).unwrap_or_default();
     write!(
         s,
@@ -246,4 +265,29 @@ pub fn mcp_http(port: u16) -> Result<McpCheck, String> {
     let (_, tools) = post(port, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#, Some(&sid))?;
     let (_, start) = post(port, START, Some(&sid))?;
     Ok(summarize(&init, &tools, &start))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slow_answer_is_waited_for_and_none_is_given_up_on() {
+        let mut asked = 0;
+        let third = |asked: &mut u32| {
+            *asked += 1;
+            (*asked == 3).then_some("yes")
+        };
+        assert_eq!(keep_asking(Duration::from_secs(30), Duration::ZERO, || third(&mut asked)), Some("yes"));
+        assert_eq!(asked, 3, "and no more once it has answered");
+        let (mut asked, start) = (0, Instant::now());
+        assert_eq!(
+            keep_asking(Duration::from_millis(40), Duration::from_millis(10), || -> Option<()> {
+                asked += 1;
+                None
+            }),
+            None
+        );
+        assert!(asked > 1 && start.elapsed() >= Duration::from_millis(40));
+    }
 }
