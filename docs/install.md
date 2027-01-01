@@ -35,7 +35,7 @@ the install or `xenolith pair` for a one-time browser code.
 
 - On Windows the installer adds the runtime directory to your user PATH.
   Close the terminal application first so new shells inherit the change.
-- On Linux it links `~/.local/bin/xenolith` and adds that directory to
+- On macOS and Linux it links `~/.local/bin/xenolith` and adds that directory to
   your login profile if needed. Until the next login you can run
   `~/.local/bin/xenolith pair`. If the link name is taken, use the runtime
   path printed by the installer. Uninstall removes only the managed entries.

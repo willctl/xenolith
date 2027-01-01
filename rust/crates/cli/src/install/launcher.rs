@@ -2,7 +2,7 @@
 use super::{InstallError, Places};
 use serde_json::{Value, json};
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub(super) fn change(p: &Places, state: &mut Value, install: bool, sandbox: bool) -> Result<(), InstallError> {
     use super::files::edit_file;
     use std::{fs, os::unix::fs::symlink};
@@ -29,11 +29,14 @@ esac
         fs::remove_file(&link).map_err(err)?;
         state["cliLink"] = Value::Null;
     }
+    // macOS logs in with zsh unless told otherwise, and what launchd starts may not know the shell.
+    let mac = cfg!(target_os = "macos");
+    let zsh = if sandbox { mac } else { std::env::var("SHELL").map_or(mac, |s| s.ends_with("/zsh")) };
     let allowed = [".bash_profile", ".bash_login", ".profile", ".zprofile"];
     let profile = match state["cliProfile"].as_str() {
         Some(n) if allowed.contains(&n) => n.to_string(),
         _ if !install => return Ok(()),
-        _ if !sandbox && std::env::var("SHELL").is_ok_and(|s| s.ends_with("/zsh")) => ".zprofile".into(),
+        _ if zsh => ".zprofile".into(),
         _ => allowed[..2].iter().find(|n| p.home.join(n).exists()).copied().unwrap_or(".profile").into(),
     };
     let file = p.home.join(&profile);
