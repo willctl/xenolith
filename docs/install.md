@@ -8,9 +8,9 @@ A computer that only needs access to a server can [pair as a client](clients.md#
 
 | Platform | Published build | Archive label |
 | --- | --- | --- |
-| Windows x64 | [2.9.0](https://github.com/willctl/xenolith/releases/tag/xenolith-v2.9.0) | `win32-x64` |
-| Linux x64 | [2.9.0](https://github.com/willctl/xenolith/releases/tag/xenolith-v2.9.0) | `linux-x64` |
-| Apple silicon or Intel Mac | [2.9.0](https://github.com/willctl/xenolith/releases/tag/xenolith-v2.9.0) | `darwin-arm64` or `darwin-x64` |
+| Windows x64 | [2.10.0](https://github.com/willctl/xenolith/releases/tag/xenolith-v2.10.0) | `win32-x64` |
+| Linux x64 | [2.10.0](https://github.com/willctl/xenolith/releases/tag/xenolith-v2.10.0) | `linux-x64` |
+| Apple silicon or Intel Mac | [2.10.0](https://github.com/willctl/xenolith/releases/tag/xenolith-v2.10.0) | `darwin-arm64` or `darwin-x64` |
 
 These guides describe the source on `main`, which can be ahead of the
 latest release. You can also [build from source](development.md#build-and-check).
