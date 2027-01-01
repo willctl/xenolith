@@ -2,8 +2,7 @@
 //! right click, and the Xenolith window: a WebView2 view of /ui/ in a small window above the tray.
 //! A closed window is hidden and freed after a few idle minutes, so the tray stays small.
 //!
-//! Single instance per session with the C# tray's names (`Local\<instance>`, `...-Quit`), so either
-//! one's `--quit` stops the other during an upgrade; `...-Open` asks the running tray for its window.
+//! One tray per session. Named events let other processes open the window or request a clean shutdown.
 
 use crate::actions::{self, Ctx, SLOW};
 use crate::autostart::{self, State as Autostart};
@@ -14,6 +13,7 @@ use crate::status::Status;
 use crate::winutil::{fill, wide, wide_path};
 use std::cell::RefCell;
 use std::num::NonZeroIsize;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -80,7 +80,6 @@ struct App {
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
-    static STANDALONE: RefCell<Option<(Config, Option<UiWindow>)>> = const { RefCell::new(None) };
 }
 
 fn with_app<T>(f: impl FnOnce(&mut App) -> T) -> Option<T> {
@@ -407,17 +406,18 @@ impl HasWindowHandle for Hwnd {
 }
 
 struct UiWindow {
-    hwnd: HWND,
+    // Drop the webview before its parent HWND and its WebContext.
     webview: wry::WebView,
+    hwnd: Hwnd,
     /// The owner key it was opened with: a service restart makes a new one.
     key: Option<String>,
     _context: Box<wry::WebContext>,
 }
 
-impl Drop for UiWindow {
+impl Drop for Hwnd {
     fn drop(&mut self) {
-        // SAFETY: our own window; the webview (a child) goes with it.
-        unsafe { DestroyWindow(self.hwnd) };
+        // SAFETY: created on this thread, owned until the view detaches.
+        unsafe { DestroyWindow(self.0) };
     }
 }
 
@@ -495,6 +495,7 @@ fn create_window(cfg: &Config, key: Option<String>) -> Result<UiWindow, String> 
     }
     let _ = std::fs::create_dir_all(&cfg.webview_dir);
     let mut context = Box::new(wry::WebContext::new(Some(cfg.webview_dir.clone())));
+    let parent = Hwnd(hwnd);
     let nav_origin = format!("http://127.0.0.1:{}/", cfg.port);
     let webview = {
         use wry::WebViewBuilderExtWindows;
@@ -516,28 +517,20 @@ fn create_window(cfg: &Config, key: Option<String>) -> Result<UiWindow, String> 
                 wry::NewWindowResponse::Deny
             })
             .with_theme(if dark_mode() { wry::Theme::Dark } else { wry::Theme::Light })
-            // A text window needs no GPU process or spare renderer: 40 MB less while it is open (measured
-            // 2026-10-03). XENOLITH_WEBVIEW_ARGS replaces these, for troubleshooting.
+            // Keep the tray on its low-memory rendering path. The window has an SVG fallback.
             .with_additional_browser_args(
                 std::env::var("XENOLITH_WEBVIEW_ARGS")
                     .unwrap_or_else(|_| "--disable-gpu --disable-features=msSmartScreenProtection,msWebOOUI,msPdfOOUI,SpareRendererForSitePerProcess --renderer-process-limit=1 --no-first-run".into()),
             )
-            .build(&Hwnd(hwnd))
-    };
-    let webview = match webview {
-        Ok(v) => v,
-        Err(e) => {
-            // SAFETY: our own window.
-            unsafe { DestroyWindow(hwnd) };
-            return Err(format!("cannot start WebView2: {e}"));
-        }
+            .build(&parent)
+            .map_err(|e| format!("cannot start WebView2: {e}"))?
     };
     // SAFETY: our own window.
     unsafe {
         ShowWindow(hwnd, SW_SHOW);
         SetForegroundWindow(hwnd);
     }
-    Ok(UiWindow { hwnd, webview, key, _context: context })
+    Ok(UiWindow { hwnd: parent, webview, key, _context: context })
 }
 
 fn focus(hwnd: HWND) {
@@ -554,7 +547,7 @@ fn focus(hwnd: HWND) {
 
 /// Opens the window, or brings the open (or hidden) one back.
 fn open_ui() {
-    let Some((cfg, existing, tray, key)) = with_app(|a| (a.cfg.clone(), a.window.as_ref().map(|w| w.hwnd), a.hwnd, crate::owner::key(&a.cfg, &a.status))) else { return };
+    let Some((cfg, existing, tray, key)) = with_app(|a| (a.cfg.clone(), a.window.as_ref().map(|w| w.hwnd.0), a.hwnd, crate::owner::key(&a.cfg, &a.status))) else { return };
     if !cfg.window {
         crate::log::tray(&cfg, "open-ui requested (window=0)");
         return;
@@ -596,14 +589,9 @@ unsafe extern "system" fn ui_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if tray != 0 {
                 unsafe { SetTimer(tray as HWND, TIMER_FREE_WINDOW, FREE_AFTER_MS, None) };
             } else {
-                // The standalone window process: closing ends it.
-                STANDALONE.with(|s| {
-                    if let Ok(mut s) = s.try_borrow_mut()
-                        && let Some((_, w)) = s.as_mut()
-                    {
-                        w.take();
-                    }
-                });
+                // Unwind the standalone message loop first. Destroying the view
+                // here would re-enter this callback while processing WM_CLOSE.
+                // SAFETY: this thread owns the message loop.
                 unsafe { PostQuitMessage(0) };
             }
             0
@@ -676,7 +664,7 @@ unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     // SAFETY: our own timer.
                     unsafe { KillTimer(hwnd, TIMER_FREE_WINDOW) };
                     let w = with_app(|a| {
-                        let visible = a.window.as_ref().is_some_and(|w| unsafe { IsWindowVisible(w.hwnd) } != 0);
+                        let visible = a.window.as_ref().is_some_and(|w| unsafe { IsWindowVisible(w.hwnd.0) } != 0);
                         if visible { None } else { a.window.take() }
                     })
                     .flatten();
@@ -711,20 +699,32 @@ fn dpi_aware() {
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
 }
 
+fn signal(name: &[u16]) -> bool {
+    // SAFETY: callers pass a NUL-terminated event name from names().
+    let event = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr()) };
+    if event.is_null() {
+        return false;
+    }
+    // SAFETY: OpenEventW returned an owned event with permission to signal it.
+    unsafe {
+        SetEvent(event);
+        CloseHandle(event);
+    }
+    true
+}
+
 /// The tray. Returns the exit code: 0, or 3 when another instance runs in this session.
 pub fn run(cfg: Config, from: &str) -> i32 {
     let (mutex_name, quit_name, open_name) = names(&cfg);
     // SAFETY: named kernel objects; handles live for the life of the process.
     let mutex = unsafe { CreateMutexW(std::ptr::null(), 1, mutex_name.as_ptr()) };
     if mutex.is_null() || unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        // Already running in this session (both sign-in entries start it): bring its window up.
-        // SAFETY: opening an existing event by name.
-        let open = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, open_name.as_ptr()) };
-        if !open.is_null() && from == "manual" {
-            unsafe {
-                SetEvent(open);
-                CloseHandle(open);
-            }
+        if !mutex.is_null() {
+            // SAFETY: CreateMutexW opened an existing mutex without taking ownership.
+            unsafe { CloseHandle(mutex) };
+        }
+        if from == "manual" {
+            signal(&open_name);
         }
         return 3;
     }
@@ -752,6 +752,15 @@ pub fn run(cfg: Config, from: &str) -> i32 {
         let _ = TASKBAR_CREATED.set(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()));
         CreateWindowExW(0, class.as_ptr(), title.as_ptr(), WS_OVERLAPPED, 0, 0, 0, 0, std::ptr::null_mut(), std::ptr::null_mut(), instance(), std::ptr::null())
     };
+    if hwnd.is_null() {
+        crate::log::tray(&cfg, "cannot create the tray window");
+        // SAFETY: this thread acquired the new mutex above.
+        unsafe {
+            windows_sys::Win32::System::Threading::ReleaseMutex(mutex);
+            CloseHandle(mutex);
+        }
+        return 1;
+    }
     TRAY_HWND.store(hwnd as isize, Ordering::SeqCst);
     // SAFETY: plain metric query.
     let small = unsafe { GetSystemMetrics(SM_CXSMICON) };
@@ -790,12 +799,18 @@ pub fn run(cfg: Config, from: &str) -> i32 {
     }
     // --quit and "open the window" from other processes: named events, each waited on by a thread.
     for (name, event) in [(quit_name, 0u8), (open_name, 1u8)] {
-        // SAFETY: an auto-reset named event that lives for the life of the process.
-        let h = unsafe { CreateEventW(std::ptr::null(), 0, 0, name.as_ptr()) } as isize;
+        // SAFETY: the event name is NUL-terminated. Only the waiter owns this handle.
+        let h = unsafe { CreateEventW(std::ptr::null(), 0, 0, name.as_ptr()) };
+        if h.is_null() {
+            crate::log::tray(&cfg, "cannot create the tray event");
+            continue;
+        }
+        // SAFETY: a non-null CreateEventW result must be closed with CloseHandle.
+        let h = unsafe { OwnedHandle::from_raw_handle(h) };
         std::thread::spawn(move || {
             loop {
-                // SAFETY: a valid event handle.
-                if unsafe { WaitForSingleObject(h as HANDLE, INFINITE) } != 0 {
+                // SAFETY: the waiter keeps its event open for the entire wait.
+                if unsafe { WaitForSingleObject(h.as_raw_handle(), INFINITE) } != 0 {
                     return;
                 }
                 post(if event == 0 { Event::Quit } else { Event::Open });
@@ -806,6 +821,7 @@ pub fn run(cfg: Config, from: &str) -> i32 {
         });
     }
     message_loop();
+    TRAY_HWND.store(0, Ordering::SeqCst);
     crate::log::tray(&cfg, "quit");
     // SAFETY: releasing our mutex before exit, so a waiting --quit sees it gone.
     unsafe {
@@ -818,14 +834,11 @@ pub fn run(cfg: Config, from: &str) -> i32 {
 /// `--quit`: asks the running instance to quit and waits (up to 20 s) until it has. 0 = not running any more.
 pub fn signal_quit(cfg: &Config) -> i32 {
     let (mutex_name, quit_name, _) = names(cfg);
-    // SAFETY: opening named objects; handles closed below.
+    if !signal(&quit_name) {
+        return 0;
+    }
+    // SAFETY: the mutex name is NUL-terminated. Close each successful open.
     unsafe {
-        let ev = OpenEventW(EVENT_MODIFY_STATE, 0, quit_name.as_ptr());
-        if ev.is_null() {
-            return 0;
-        }
-        SetEvent(ev);
-        CloseHandle(ev);
         let deadline = Instant::now() + std::time::Duration::from_secs(20);
         while Instant::now() < deadline {
             let m = OpenMutexW(SYNCHRONIZE, 0, mutex_name.as_ptr());
@@ -843,16 +856,7 @@ pub fn signal_quit(cfg: &Config) -> i32 {
 /// window of its own.
 pub fn request_open(cfg: &Config) -> Result<(), String> {
     let (_, _, open_name) = names(cfg);
-    // SAFETY: opening a named event; closed below.
-    unsafe {
-        let ev = OpenEventW(EVENT_MODIFY_STATE, 0, open_name.as_ptr());
-        if !ev.is_null() {
-            SetEvent(ev);
-            CloseHandle(ev);
-            return Ok(());
-        }
-    }
-    if !cfg.window {
+    if signal(&open_name) || !cfg.window {
         return Ok(());
     }
     std::process::Command::new(autostart::exe_path()).args(["--window", "--config"]).arg(&cfg.file).spawn().map(|_| ()).map_err(|e| e.to_string())
@@ -863,10 +867,8 @@ pub fn run_window(cfg: Config) -> i32 {
     dpi_aware();
     let key = crate::owner::key(&cfg, &Status::fetch(&cfg));
     match create_window(&cfg, key) {
-        Ok(w) => {
-            STANDALONE.with(|s| *s.borrow_mut() = Some((cfg, Some(w))));
+        Ok(_window) => {
             message_loop();
-            STANDALONE.with(|s| s.borrow_mut().take());
             0
         }
         Err(e) => {
