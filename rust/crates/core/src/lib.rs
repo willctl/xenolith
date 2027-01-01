@@ -16,6 +16,7 @@ pub mod chains;
 pub mod cron;
 pub mod curator;
 pub mod distill;
+mod edit_state;
 pub mod embed;
 pub mod forget;
 pub mod frontmatter;

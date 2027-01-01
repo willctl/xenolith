@@ -1,6 +1,7 @@
 //! Owner window only. A history file is the version *before* the write.
 //! Compare adjacent copies, then independently require a matching record for attribution.
 use super::*;
+use crate::edit_state::EditState;
 use std::collections::BTreeMap;
 
 pub(super) fn version(history: Option<&str>) -> String {
@@ -23,16 +24,19 @@ pub fn filing(root: &Path, id: &str, note: &inbox::NoteParts) -> Option<Value> {
         let (state, revision) = if change["held"] == true {
             let mut matches = held.iter().flat_map(|(_, f)| &f.changes).filter(|c| c.held.write.slug == slug && c.held.write.note_ids.iter().any(|n| n == id));
             match (matches.next(), matches.next()) {
-                (Some(c), None) if matches!(c.status.as_str(), "approved" | "undone") && c.applied_hash.is_some() => (c.status.as_str(), Some(version(c.replaced.as_deref()))),
-                (Some(c), None) => (c.status.as_str(), None),
-                _ => ("unknown", None),
+                (Some(c), None) => {
+                    let state = EditState::parse(&c.status);
+                    let applied = matches!(state, EditState::Approved | EditState::Undone) && c.applied_hash.is_some();
+                    (state, applied.then(|| version(c.replaced.as_deref())))
+                }
+                _ => (EditState::Unknown, None),
             }
         } else if change["newHash"].is_string() && change.get("history").is_some() {
-            ("filed", Some(version(change["history"].as_str())))
+            (EditState::Filed, Some(version(change["history"].as_str())))
         } else {
-            ("unknown", None)
+            (EditState::Unknown, None)
         };
-        pages.push(json!({"slug":slug,"state":state,"version":revision}));
+        pages.push(json!({"slug":slug,"state":state.as_str(),"version":revision}));
     }
     Some(json!({"at":a["at"].as_str(),"reason":take_chars(&one_line(a["reason"].as_str().unwrap_or_default()),360),"pages":pages}))
 }
@@ -47,25 +51,47 @@ struct Edit {
     undone: bool,
 }
 
-// Audits are keyed by note, not page. Filter before parsing, keep only this page's
-// records for this request and fail closed if a complete lookup exceeds the budget.
+// Audits are keyed by note. Reuse one buffer for the archive and charge only
+// candidate records to the JSON budget. Never attribute from a partial scan.
 fn audits(root: &Path, slug: &str) -> Option<BTreeMap<String, Value>> {
+    use std::io::Read;
     let needle = format!(r#""{slug}""#);
     let mut found = BTreeMap::new();
-    let mut budget = 64_u64 << 20;
-    for (_, year) in wiki::dirs_in(root, &curator_paths(root).audit) {
-        for (_, month) in wiki::dirs_in(root, &year) {
-            for f in wiki::files_in(root, &month).ok()? {
+    const MAX_CANDIDATES: u64 = 64 << 20;
+    let mut scan = 2 * MAX_CANDIDATES;
+    let mut parse = MAX_CANDIDATES;
+    let mut buffer = Vec::new();
+    for (year, dir) in wiki::dirs_in(root, &curator_paths(root).audit) {
+        for (month, dir) in wiki::dirs_in(root, &dir) {
+            if year.len() != 4 || month.len() != 2 {
+                continue;
+            }
+            let prefix = format!("{year}-{month}-");
+            for f in wiki::files_in(root, &dir).ok()? {
                 let Some(id) = f.name.strip_suffix(".json").filter(|id| is_note_id(id)) else { continue };
-                if !f.path.ends_with(month_dir(id).join(&f.name)) {
+                if !id.starts_with(&prefix) {
                     continue;
                 }
-                budget = budget.checked_sub(f.len)?;
-                let text = fs::read_to_string(f.path).ok()?;
+                scan = scan.checked_sub(f.len)?;
+                if f.len > MAX_CANDIDATES {
+                    return None;
+                }
+                // One extra byte detects a growing file. A short read also
+                // leaves attribution unavailable until the next request.
+                let len = f.len as usize;
+                if buffer.len() <= len {
+                    buffer.resize(len + 1, 0);
+                }
+                let size = fs::File::open(f.path).ok()?.read(&mut buffer[..=len]).ok()?;
+                if size != len {
+                    return None;
+                }
+                let text = std::str::from_utf8(&buffer[..size]).ok()?;
                 if !text.contains(&needle) {
                     continue;
                 }
-                let Ok(a) = serde_json::from_str::<Value>(&text) else { continue };
+                parse = parse.checked_sub(f.len)?;
+                let a = serde_json::from_str::<Value>(text).ok()?;
                 if a["id"] == id && a["batch"].as_str().is_some_and(is_note_id) && a["changes"].as_array().into_iter().flatten().any(|c| c["slug"] == slug) {
                     found.insert(id.to_owned(), a);
                 }

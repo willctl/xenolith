@@ -111,6 +111,8 @@ check the recorded reason and open the notes behind that edit. After a
 cleanup or related correction, a shortcut can take you back up to two
 versions to an edit with sources. Those notes belong to the earlier edit.
 If the records or saved copies don’t match, the window shows *Source unavailable*.
+You can still compare the page text. The same limit applies if Xenolith
+cannot finish checking the archive within its [read budget](invariants.md).
 
 When a page has ended, check the date above the text. Follow **Replaced by**
 to the next page. The new page links back to the one it replaced.
@@ -141,8 +143,8 @@ inspect shortened search terms, match counts, pages read and saved titles.
 Recent saves and reads shows up to four distinct items from the timeline.
 Links open pages and notes in the personal library. Project items show
 their space so a matching name can’t open the wrong page. Filter the
-timeline to isolate saves, misses, repeats or subagent calls. Subagent
-search terms stay private.
+timeline to isolate lookups, saves, misses, repeats or subagent calls.
+Only days with matching calls stay visible. Subagent search terms stay private.
 
 <details>
 <summary>Why a session may cover several chats</summary>
@@ -178,8 +180,12 @@ and when they took effect.
 ## Inbox and settings
 
 Open Inbox to find notes waiting for filing or edits waiting for approval.
-Expand a change to read the proposal before deciding. Use **Page changed**
-to find proposals for pages edited since the curator drafted them.
+Expand a change to compare the proposed text with the original. If a
+proposal came from notes, **Send back** returns them to the curator for
+another filing pass. For a removal request, check the list of affected
+files before choosing **Redact**.
+
+Use **Page changed** to find proposals for pages edited since the curator drafted them.
 Bulk approval skips those cleanups and any that failed automatic approval.
 For automatic edits, open the saved versions to see what actually changed.
 **Can undo** shows changes eligible at the last check.

@@ -1,4 +1,5 @@
 use super::*;
+use crate::edit_state::EditState;
 
 /// Only the note view gets the filing report. Replacement links refer to this
 /// library's page index and never fall back to a title search.
@@ -16,25 +17,25 @@ pub(super) fn connections(item: &V, list: &[V]) -> String {
             let slug = s(&change["slug"]);
             let page = find(slug);
             let title = page.map_or(slug, |p| s(&p["title"]));
-            let pending = change["state"] == "pending";
-            let link = if pending {
-                Some("#/inbox".to_owned())
-            } else if change["version"].is_string() && page.is_some() {
-                Some(format!("#/changes/{slug}/{}/{}", s(&change["version"]), s(&item["id"])))
-            } else {
-                None
+            let state = EditState::parse(s(&change["state"]));
+            let link = match state {
+                EditState::Pending => Some("#/inbox".to_owned()),
+                EditState::Approved | EditState::Filed | EditState::Undone if page.is_some() => {
+                    change["version"].as_str().filter(|v| !v.is_empty()).map(|v| format!("#/changes/{slug}/{v}/{}", s(&item["id"])))
+                }
+                _ => None,
             };
-            let state = match s(&change["state"]) {
-                "pending" => "Awaiting review",
-                "rejected" => "Rejected",
-                "refiled" => "Sent back for filing",
-                "undone" => "Later undone",
-                "approved" if change["version"].is_null() => "Approved without an edit",
-                _ if link.is_none() => "Version unavailable",
-                "approved" => "Approved edit",
-                _ => "Filed edit",
+            let (symbol, caption) = match state {
+                EditState::Pending => ("inbox", "Awaiting review"),
+                EditState::Rejected => ("close", "Rejected"),
+                EditState::Refiled => ("retry", "Sent back for filing"),
+                EditState::Undone => ("retry", "Later undone"),
+                EditState::Approved if change["version"].is_null() => ("check", "Approved without an edit"),
+                EditState::Approved if link.is_some() => ("check", "Approved edit"),
+                EditState::Filed if link.is_some() => ("revisions", "Filed edit"),
+                EditState::Filed | EditState::Approved | EditState::Unknown => ("revisions", "Version unavailable"),
             };
-            h += &related(if pending { "inbox" } else { "revisions" }, title, state, link.as_deref());
+            h += &related(symbol, title, caption, link.as_deref());
         }
         h += "</section>";
     }
@@ -127,7 +128,9 @@ pub fn revision(data: &V) -> String {
     if !first {
         let lines = arr(&data["diff"]);
         let count = |k: &str| lines.iter().filter(|l| l[0] == k).count();
-        write!(h,r#"<div class="rev-diff"><div><strong>What changed</strong><span class="ins" aria-label="Lines added">+{}</span><span class="del" aria-label="Lines removed">−{}</span></div>"#,count("+"),count("-")).unwrap();
+        let added = count("+");
+        let removed = count("-");
+        write!(h,r#"<div class="rev-diff"><div><strong>What changed</strong><span class="ins" role="img" aria-label="Lines added, {added}">+{added}</span><span class="del" role="img" aria-label="Lines removed, {removed}">−{removed}</span></div>"#).unwrap();
         if lines.is_empty() {
             h += "<p>No visible changes to the page text or details.</p>";
         }

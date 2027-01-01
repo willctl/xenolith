@@ -284,7 +284,19 @@ fn refresh(quiet: bool) {
         } else {
             view.set_attribute("data-enter", "").ok();
         }
+        // A background refresh may change the counts or remove a filter.
+        // Restore the selection only while that choice is still available.
+        let slice = if quiet && matches!(route.as_str(), "activity" | "inbox") {
+            view.query_selector("[data-slice][aria-pressed=true]:not([data-slice=all])").ok().flatten().and_then(|b| b.get_attribute("data-slice"))
+        } else {
+            None
+        };
         view.set_inner_html(&html);
+        if let Some(id) = slice
+            && let Ok(Some(button)) = view.query_selector(&format!("[data-slice={id}]"))
+        {
+            narrow(&button);
+        }
         if let Some(field) = doc().get_element_by_id("session-filter") {
             let query = SESSION_QUERY.with_borrow(Clone::clone);
             field.unchecked_into::<HtmlInputElement>().set_value(&query);
@@ -674,10 +686,10 @@ async fn act(action: &str, mut data: V) -> Result<(), String> {
 }
 fn filter_sessions(query: &str) {
     let needle = query.trim().to_lowercase();
-    let rows = el("view").query_selector_all("[data-session]").unwrap();
+    let Ok(rows) = el("view").query_selector_all("[data-session]") else { return };
     let mut count = 0;
     for i in 0..rows.length() {
-        let row = rows.item(i).unwrap().unchecked_into::<Element>();
+        let Some(row) = rows.item(i).and_then(|node| node.dyn_into::<Element>().ok()) else { continue };
         if row.get_attribute("data-session").unwrap_or_default().contains(&needle) {
             row.remove_attribute("hidden").ok();
             count += 1;

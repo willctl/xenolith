@@ -77,6 +77,10 @@ describe('the /ui and /api endpoints', { timeout: 60_000 }, () => {
 
   test('no implicit loopback access, single-use browser pairing and logout', async () => {
     const anon = {signed:false, headers:{'X-Xenolith':'ui'}};
+    for (const url of ['/api/settings','/api/held','/api/revert','/api/models']) {
+      assert.equal((await req('POST',url,{headers:{'X-Xenolith':'ui'},body:{}})).status,url==='/api/revert'?404:400,url);
+      assert.equal((await req('POST',url,{body:{}})).status,403,url);
+    }
     for(const url of ['/status','/health','/api/pages','/api/status','/api/held','/api/revision?slug=alpha']){
       assert.equal((await req('GET',url,anon)).status,401,url);
       assert.equal((await req('GET',url,{headers:{'X-Xenolith-Owner':'wrong'}})).status,401);
@@ -277,6 +281,13 @@ describe('the /ui and /api endpoints', { timeout: 60_000 }, () => {
     assert.equal((await from(ids[0])).status, 200);
     assert.equal((await from(ids[2])).status, 404, 'a different page in the same batch');
     assert.deepEqual(edit.record.sources.map(n => n.id), ids.slice(0, 2));
+    const extra = '.curator/audit/2026/10/' + stamp(9) + '.json';
+    save(extra, '{"changes":[{"slug":"harbor"');
+    assert.equal((await revision(latest.earlier.id)).record, null, 'incomplete audit for this page');
+    fs.truncateSync(path.join(wikiDir, extra), (64 << 20) + 1);
+    assert.equal((await revision()).record, null, 'an oversized audit stops attribution');
+    fs.unlinkSync(path.join(wikiDir, extra));
+    assert.deepEqual((await revision(latest.earlier.id)).record.sources, edit.record.sources);
     assert.doesNotMatch(JSON.stringify(edit), /Private note body/);
     assert.deepEqual(edit.diff.filter(row => row && row[0] !== ' '), [['-', texts[0]], ['+', texts[1]]]);
     audit(stamp(7), { slug, history: null, baseHash: null, newHash: hash(texts[0]) }, stamp(0));

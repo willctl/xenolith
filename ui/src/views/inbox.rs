@@ -1,4 +1,5 @@
 use super::*;
+use crate::edit_state::EditState;
 
 fn decision(item: &V, action: &str) -> V {
     json!({"batch":item["batch"],"index":item["index"],"action":action})
@@ -10,14 +11,18 @@ pub fn inbox(boxed: &V, held: &V, status: &V, owner: bool, list: &[V]) -> String
     let stopped = status["curator"]["running"] == false;
     let failed = arr(&boxed["notes"]).iter().any(|n| n["status"] == "dead") || status["queue"]["dead"].as_u64().unwrap_or(0) > 0;
     if pause || stopped || failed {
-        let message = if pause {
-            "Filing is paused."
+        let (symbol, message) = if pause {
+            ("pause", "Filing paused")
         } else if stopped {
-            "Filing stopped. The curator will pick up waiting notes when it restarts."
+            ("stop", "Filing stopped")
         } else {
-            "Some notes could not be filed."
+            ("retry", "Some notes could not be filed")
         };
-        write!(h, r#"<div class="card filing"><strong class="grow">{message}</strong>"#).unwrap();
+        write!(h, r#"<div class="card filing">{}<div class="grow"><strong>{message}</strong>"#, icon(symbol)).unwrap();
+        if stopped {
+            h += "<small>Waiting notes stay here until the curator restarts.</small>";
+        }
+        h += "</div>";
         if stopped || !owner {
             h += &btn("Open settings", "status", V::Null);
         }
@@ -88,18 +93,19 @@ fn proposal(c: &V, auto: bool) -> String {
         h += &format!("<p>{}</p>", e(why));
     }
     for n in arr(&c["notes"]) {
-        h += &format!(r##"<a class="tag" href="#/note/{}">{} · {}</a>"##, e(&n["id"]), e(&n["app"]), e(&n["source"]));
+        let title = if s(&n["title"]).is_empty() { "Source note" } else { s(&n["title"]) };
+        write!(h, r##"<a class="tag" href="#/note/{}">{} · {} · {}</a>"##, e(&n["id"]), esc(title), e(&n["app"]), e(&n["source"])).unwrap();
     }
     if !auto && c["stale"] == true {
-        h += "<p>The page changed since this proposal.</p>";
+        h += r#"<p class="review-warning">The page changed after this proposal. Check the current page before approving.</p>"#;
     }
     if !s(&c["autoFailed"]).is_empty() {
-        write!(h, "<p>{}</p>", e(&c["autoFailed"])).unwrap();
+        write!(h, r#"<p class="review-warning">{}</p>"#, e(&c["autoFailed"])).unwrap();
     }
     if auto && c["version"].is_string() {
         write!(h, r##"<a class="change-link" href="#/changes/{}/{}">{} Compare saved versions</a>"##, e(&c["slug"]), e(&c["version"]), icon("revisions")).unwrap();
-    } else {
-        h += "<div class=\"diff\">";
+    } else if !arr(&c["header"]).is_empty() || !arr(&c["diff"]).is_empty() {
+        h += r#"<div class="diff" tabindex="0" role="region" aria-label="Page changes">"#;
         for v in arr(&c["header"]) {
             h += &format!("<div class=\"diff-line d-add\">+ {}</div>", e(v));
         }
@@ -132,13 +138,14 @@ fn review(c: &V, kind: &str, owner: bool) -> String {
     };
     let (state, category) = match kind {
         "forget" => ("Needs approval", "removal pending"),
-        "auto" if c["undoneAt"].is_string() || c["status"] == "undone" => ("Undone", "auto"),
+        "auto" if c["undoneAt"].is_string() || c["status"] == EditState::Undone.as_str() => ("Undone", "auto"),
         "auto" if c["undoable"] == true => ("Applied automatically", "auto undoable"),
         "auto" => ("Applied automatically", "auto"),
         _ if c["stale"] == true => ("Page changed", "pending stale"),
+        _ if !s(&c["autoFailed"]).is_empty() => ("Automatic edit failed", "pending"),
         _ => ("Needs approval", "pending"),
     };
-    let title = if kind == "forget" { format!("{} matches", e(&c["matches"])) } else { e(&c["title"]) };
+    let title = if kind == "forget" { format!("{} {}", e(&c["matches"]), if c["matches"] == 1 { "match" } else { "matches" }) } else { e(&c["title"]) };
     let mut h = format!(
         r#"<details class="card review" data-category="{category}"><summary><span class="review-symbol">{}</span><div><small>{label} · {}</small><strong>{title}</strong></div><span class="review-state">{state}</span></summary>"#,
         icon(symbol),
@@ -146,8 +153,13 @@ fn review(c: &V, kind: &str, owner: bool) -> String {
     );
     if kind == "forget" {
         write!(h, "<p>Remove “{}”</p>", e(&c["text"])).unwrap();
-        for file in arr(&c["files"]) {
-            write!(h, "<p>{} {}</p>", e(&file["rel"]), e(&file["sample"])).unwrap();
+        let files = arr(&c["files"]);
+        if owner && !files.is_empty() {
+            h += r#"<ul class="review-files" tabindex="0" aria-label="Files with matching text">"#;
+            for path in files {
+                write!(h, "<li>{}</li>", e(path)).unwrap();
+            }
+            h += "</ul>";
         }
     } else {
         if !s(&c["reason"]).is_empty() {
@@ -167,8 +179,8 @@ fn review(c: &V, kind: &str, owner: bool) -> String {
             let endpoint = if kind == "forget" { "forget" } else { "held" };
             h += &btn(if kind == "forget" { "Redact" } else { "Approve" }, endpoint, decision(c, "approve"));
             h += &btn("Reject", endpoint, decision(c, "reject"));
-            if kind == "changes" {
-                h += &btn("Refile", "held", decision(c, "refile"));
+            if kind == "changes" && !arr(&c["notes"]).is_empty() {
+                h += &btn("Send back", "held", decision(c, "refile"));
             }
         }
     }
@@ -186,6 +198,7 @@ fn queue(held: &V, owner: bool) -> String {
     let undo = auto.iter().filter(|c| c["undoable"] == true).count();
     let mut h = String::from(r#"<section data-list class="review-queue"><h3>Review changes</h3>"#);
     h += &slices(
+        "Filter changes",
         total,
         &[
             ("pending", "Waiting", pending),

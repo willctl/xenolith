@@ -31,10 +31,14 @@ fn revision_text_is_inert_and_earlier_sources_stay_separate() {
 
 #[test]
 fn read_only_inbox_can_review_but_not_approve() {
-    let held = json!({"changes":[{"batch":"a","index":0,"title":"Update","diff":[["+","<img>"]]}],"forget":[{"batch":"b","index":1,"text":"old text","matches":2}]});
+    let held = json!({"changes":[{"batch":"a","index":0,"title":"Update","diff":[["+","<img>"]],"notes":[{"id":"n","title":"<source>","app":"Desk","source":"agent"}]}],
+        "forget":[{"batch":"b","index":1,"text":"old text","matches":1,"files":["pages/<draft>.md"]}]});
     for owner in [true, false] {
         let h = inbox(&V::Null, &held, &V::Null, owner, &[]);
         assert!(h.contains("+ &lt;img&gt;") && h.contains("old text"));
+        assert!(h.contains("1 match</strong>") && h.contains("&lt;source&gt;") && !h.contains("<draft>"));
+        assert_eq!(h.contains("pages/&lt;draft&gt;.md"), owner);
+        assert_eq!(h.contains("Send back"), owner);
         assert_eq!(h.contains("data-action=\"held\""), owner);
         assert_eq!(h.contains("data-action=\"forget\""), owner);
     }
@@ -170,6 +174,27 @@ fn filed_note_links_recheck_the_source_and_label_proposals() {
 }
 
 #[test]
+fn note_edit_states_only_link_to_applied_versions() {
+    let pages = [json!({"slug":"harbor","title":"Harbor"})];
+    for (state, label, link) in [
+        ("approved", "Approved edit", true),
+        ("filed", "Filed edit", true),
+        ("undone", "Later undone", true),
+        ("refiled", "Sent back for filing", false),
+        ("rejected", "Rejected", false),
+        ("unexpected", "Version unavailable", false),
+    ] {
+        let note = json!({"id":"abc","filing":{"pages":[{"slug":"harbor","state":state,"version":"first"}]}});
+        let h = detail(&note, &pages, true);
+        assert!(h.contains(label));
+        assert_eq!(h.contains("#/changes/harbor/first/abc"), link);
+        assert!(!detail(&note, &[], true).contains("#/changes/"));
+    }
+    let note = json!({"id":"abc","filing":{"pages":[{"slug":"harbor","state":"approved","version":null}]}});
+    assert!(detail(&note, &pages, true).contains("Approved without an edit"));
+}
+
+#[test]
 fn queue_filters_do_not_bulk_approve_stale_or_failed_cleanups() {
     let held = json!({"changes":[{"kind":"lint","stale":true},{"kind":"lint","autoFailed":"missing edit"},{"kind":"lint"}],
         "auto":[{"title":"Map","slug":"atlas","version":"abc","undoable":true}]});
@@ -194,6 +219,19 @@ fn sessions_distinguish_named_projects_and_local_sources() {
     assert!(detail.contains("No matches") && detail.contains("Repeat") && !detail.contains("<img>"));
     assert!(detail.contains("Recent saves and reads") && detail.contains("data-slice=\"miss\""));
     assert!(session_detail(&V::Null).contains("outside the available history"));
+}
+
+#[test]
+fn timeline_groups_filterable_calls_by_day_and_keeps_worker_queries_private() {
+    let h = session_detail(&json!({"session":{"calls":3},"events":[
+        {"at":"2026-01-01T23:59:54Z","tool":"context_search","hits":0,"worker":true,"subject":"private text","extra":"private query"},
+        {"at":"2026-01-01T23:59:59Z","tool":"context_read","subject":"harbor"},
+        {"at":"2026-01-02T00:00:03Z","tool":"context_log","subject":"Release"}
+    ]}));
+    assert_eq!(h.matches("class=\"sx-day\"").count(), 2);
+    assert!(h.contains("2026-01-01</h4>") && h.contains("2026-01-02</h4>"));
+    assert!(h.contains("data-slice=\"lookup\"") && h.contains("Lookups</span> <b>2</b>"));
+    assert!(h.contains("data-category=\"lookup miss worker\"") && !h.contains("private text") && !h.contains("private query"));
 }
 
 #[test]

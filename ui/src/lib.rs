@@ -1,4 +1,7 @@
 #[cfg(any(test, target_arch = "wasm32"))]
+#[path = "../../rust/crates/core/src/edit_state.rs"]
+pub mod edit_state;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod icons;
 pub mod markdown;
 #[cfg(any(test, target_arch = "wasm32"))]

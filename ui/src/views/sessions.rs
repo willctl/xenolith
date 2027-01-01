@@ -6,9 +6,6 @@ fn count(row: &V, key: &str) -> u64 {
 fn short(text: &str) -> String {
     text.chars().take(6).collect::<String>().to_ascii_uppercase()
 }
-fn clock(at: &V) -> String {
-    esc(stamp(at).get(11..16).unwrap_or("—"))
-}
 fn space_name(data: &V, space: &str) -> String {
     if let Some(name) = data["projects"][space].as_str() {
         return name.into();
@@ -82,7 +79,7 @@ pub(super) fn list(data: &V) -> String {
     if rows.is_empty() {
         return h + &format!(r#"<div class="sx-empty">{}No conversations recorded in the last 14 days.</div></section>"#, icon("answers"));
     }
-    write!(h,r#"<div class="sx-tools"><label>{}<input id="session-filter" type="search" aria-label="Filter sessions" placeholder="Filter by project, app or title" autocomplete="off" spellcheck="false"></label><span>Sessions <b id="session-count">{}</b></span></div><div id="session-empty" class="sx-empty" hidden>No matching sessions</div>"#,icon("search"),rows.len()).unwrap();
+    write!(h,r#"<div class="sx-tools"><label>{}<input id="session-filter" type="search" aria-label="Filter sessions" placeholder="Project, app or title" autocomplete="off" spellcheck="false"></label><span role="status">Sessions <b id="session-count">{}</b></span></div><div id="session-empty" class="sx-empty" hidden>No matching sessions</div>"#,icon("search"),rows.len()).unwrap();
     let mut previous = None;
     for row in rows {
         let local = stamp(&row["last"]);
@@ -102,7 +99,7 @@ pub(super) fn list(data: &V) -> String {
         write!(h, r#"<article data-session="{}">"#, esc(&fields.join(" ").to_lowercase())).unwrap();
         let summary = format!(
             r#"<time>{}</time><span class="sx-core">{}<strong>{headline}</strong></span>{}<span class="sx-open">{}</span>"#,
-            clock(&row["last"]),
+            esc(local.get(11..16).unwrap_or("—")),
             identity(data, row),
             metrics(row),
             icon("open")
@@ -190,8 +187,9 @@ fn recent(data: &V, events: &[V]) -> String {
     format!(r#"<h3>Recent saves and reads</h3><div class="recent">{h}</div>"#)
 }
 
-fn categories(row: &V) -> [(&'static str, &'static str, bool); 4] {
+fn categories(row: &V) -> [(&'static str, &'static str, bool); 5] {
     [
+        ("lookup", "Lookups", matches!(s(&row["tool"]), "context_search" | "context_read")),
         ("save", "Saves", matches!(s(&row["tool"]), "context_log" | "context_upsert_page") && row["duplicate"] != true),
         ("miss", "No matches", row["tool"] == "context_search" && row["hits"] == 0),
         ("repeat", "Repeats", row["repeated"] == true),
@@ -200,6 +198,7 @@ fn categories(row: &V) -> [(&'static str, &'static str, bool); 4] {
 }
 
 fn event(data: &V, event: &V, local: &str) -> String {
+    let worker = event["worker"] == true;
     let (verb, symbol, tone) = match s(&event["tool"]) {
         "context_start" => ("Started", "console", "start"),
         "context_search" => ("Searched", "search", "reads"),
@@ -220,7 +219,7 @@ fn event(data: &V, event: &V, local: &str) -> String {
     {
         write!(h, "<span>{}</span>", esc(abbr)).unwrap();
     }
-    if event["worker"] == true {
+    if worker {
         write!(h, "<span>{}Subagent</span>", icon("fork")).unwrap();
     }
     if let Some(hits) = event["hits"].as_u64() {
@@ -239,10 +238,10 @@ fn event(data: &V, event: &V, local: &str) -> String {
     h += "</div>";
     let space = s(&event["space"]);
     let subject = s(&event["subject"]);
-    if !subject.is_empty() {
+    if !worker && !subject.is_empty() {
         write!(h, r#"<div class="sx-subject">{}</div>"#, esc(subject)).unwrap();
     }
-    if !s(&event["extra"]).is_empty() {
+    if !worker && !s(&event["extra"]).is_empty() {
         let label = match s(&event["tool"]) {
             "context_read" => "Section",
             "context_search" => "Also searched",
@@ -286,23 +285,28 @@ pub fn session_detail(data: &V) -> String {
             *total += usize::from(yes)
         }
     }
-    h += &slices(events.len(), &counts);
+    h += &slices("Filter timeline", events.len(), &counts);
     if row["connection"] == true {
         h += "<p class=\"muted\">Grouped by connection. A shared connection can include more than one chat.</p>";
     }
     if count(row, "calls") > events.len() as u64 {
         write!(h, "<p>Showing the latest {} calls.</p>", events.len()).unwrap();
     }
-    h += r#"<ol class="sx-events">"#;
+    if events.is_empty() {
+        return h + "<p>No calls available for this timeline.</p></section></section>";
+    }
     let mut day = String::new();
     for item in events {
         let local = stamp(&item["at"]);
-        let next = local.get(..10).unwrap_or_default();
-        if next != day && !day.is_empty() {
-            write!(h, "<li class=\"sx-divider\">{}</li>", esc(next)).unwrap();
+        let next = local.get(..10).unwrap_or("Undated");
+        if next != day {
+            if !day.is_empty() {
+                h += "</ol></div>";
+            }
+            write!(h, r#"<div class="sx-day"><h4 class="sx-divider">{}</h4><ol class="sx-events">"#, esc(next)).unwrap();
+            day = next.to_owned();
         }
-        day = next.to_owned();
         h += &event(data, item, &local);
     }
-    h + "</ol></section><footer>Successful calls to Xenolith. Search text may be shortened. Subagent queries stay private.</footer></section>"
+    h + "</ol></div></section><footer>Successful calls to Xenolith. Search text may be shortened. Subagent queries stay private.</footer></section>"
 }

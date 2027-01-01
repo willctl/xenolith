@@ -159,13 +159,13 @@ fn filters(options: &[(&str, String)], active: &str) -> String {
 }
 
 /// Filter the rows already on screen. Counts apply to this sample only.
-fn slices(total: usize, choices: &[(&str, &str, usize)]) -> String {
+fn slices(group: &str, total: usize, choices: &[(&str, &str, usize)]) -> String {
     if !choices.iter().any(|(_, _, n)| *n > 0 && *n < total) {
         return String::new();
     }
-    let mut h = String::from(r#"<div class="filters counted" role="group" aria-label="Show only">"#);
+    let mut h = format!(r#"<div class="filters counted" role="group" aria-label="{group}">"#);
     for (id, label, n) in std::iter::once(("all", "All", total)).chain(choices.iter().copied().filter(|(_, _, n)| *n > 0 && *n < total)) {
-        write!(h, r#"<button class="filter" data-action="narrow" data-slice="{id}" aria-pressed="{}"><span>{label}</span><b>{n}</b></button>"#, id == "all").unwrap();
+        write!(h, r#"<button class="filter" data-action="narrow" data-slice="{id}" aria-pressed="{}"><span>{label}</span> <b>{n}</b></button>"#, id == "all").unwrap();
     }
     h + "</div>"
 }

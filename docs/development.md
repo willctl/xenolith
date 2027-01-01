@@ -22,6 +22,12 @@ Keep network dependencies in `net` and `service`. [The dependency check](../scri
 keeps them out of the CLI and other crates. The core owns sync state and
 file changes. The network crate handles `xenolith/sync/2` and `xenolith/join/1`.
 
+The [window dispatcher](../rust/crates/service/src/uiapi.rs) checks access before
+calling an operation. The [MCP dispatcher](../rust/crates/mcp/src/mcp.rs) selects
+and authorizes a single space per call. Keep these checks in the dispatchers.
+The window and core compile the same [edit states](../rust/crates/core/src/edit_state.rs)
+without bringing storage or networking into Wasm.
+
 [Client protocol](../protocol/PROTOCOL.md) · [File format](../FORMAT.md)
 
 ## Build and check
