@@ -192,48 +192,35 @@ pub fn list_asks(wiki_dir: &Path, max: usize) -> Vec<Value> {
     ids.sort();
     ids.reverse();
     ids.truncate(300);
-    struct A {
-        ask: Value,
-        state: Map<String, Value>,
-    }
-    let mut asks: HashMap<String, A> = HashMap::new();
-    for id in &ids {
-        let f = files(wiki_dir, id);
-        if let Some(ask) = read_json(&f.ask) {
-            let state = ask_state(&f, &ask);
-            asks.insert(id.clone(), A { ask, state });
-        }
-    }
-    let root_of = |id: &str| -> String {
-        let mut cur = id.to_string();
+    let asks: HashMap<_, _> = ids.iter().filter_map(|id| read_json(&files(wiki_dir, id).ask).map(|ask| (id.as_str(), ask))).collect();
+    // A follow-up can have an earlier timestamp than its parent when the
+    // clock moves back. Prefer the newest leaf, never an earlier turn.
+    let parents: std::collections::HashSet<_> = asks.values().filter_map(|a| a["parent"].as_str()).collect();
+    let mut threads = HashMap::new();
+    for id in ids.iter().map(String::as_str).filter(|id| asks.contains_key(id)) {
+        let mut root = id;
         for _ in 0..50 {
-            let Some(p) = asks.get(&cur).and_then(|a| a.ask.get("parent")).and_then(Value::as_str).filter(|p| asks.contains_key(*p)) else { break };
-            cur = p.to_string();
+            let Some(parent) = asks[root]["parent"].as_str().filter(|p| asks.contains_key(p)) else { break };
+            root = parent;
         }
-        cur
-    };
-    let mut sorted: Vec<&String> = asks.keys().collect();
-    sorted.sort();
-    let mut threads: Vec<(String, usize, String)> = Vec::new(); // root, turns, latest
-    for id in sorted {
-        let root = root_of(id);
-        match threads.iter_mut().find(|t| t.0 == root) {
-            Some(t) => {
-                t.1 += 1;
-                t.2 = id.clone();
-            }
-            None => threads.push((root, 1, id.clone())),
+        let (turns, latest) = threads.entry(root).or_insert((0usize, id));
+        *turns += 1;
+        if parents.contains(*latest) {
+            *latest = id;
         }
     }
-    threads.sort_by(|a, b| b.2.cmp(&a.2));
+    let mut threads: Vec<_> = threads.into_iter().collect();
+    threads.sort_unstable_by_key(|(_, (_, latest))| std::cmp::Reverse(*latest));
     threads.truncate(max);
     threads
         .into_iter()
-        .map(|(root, turns, latest)| {
-            let a = &asks[&latest];
-            let result = a.state.get("result");
-            let q = a.ask.get("question").cloned().unwrap_or(Value::Null);
-            let first = asks.get(&root).and_then(|r| r.ask.get("question")).cloned().unwrap_or_else(|| q.clone());
+        .map(|(root, (turns, latest))| {
+            // Only the turns displayed in the list need results and claim files.
+            let ask = &asks[latest];
+            let state = ask_state(&files(wiki_dir, latest), ask);
+            let result = state.get("result");
+            let q = ask.get("question").cloned().unwrap_or(Value::Null);
+            let first = asks[root].get("question").cloned().unwrap_or_else(|| q.clone());
             let preview = match result {
                 Some(r) if r.get("answer").and_then(Value::as_str).is_some_and(|s| !s.is_empty()) => clip_str(&plain(r["answer"].as_str().unwrap()), 180),
                 Some(r) if r.get("error").and_then(Value::as_str).is_some_and(|s| !s.is_empty()) => clip_str(r["error"].as_str().unwrap(), 180),
@@ -245,8 +232,8 @@ pub fn list_asks(wiki_dir: &Path, max: usize) -> Vec<Value> {
             o.insert("first".into(), first);
             o.insert("question".into(), q);
             o.insert("turns".into(), json!(turns));
-            o.insert("createdAt".into(), a.ask.get("createdAt").cloned().unwrap_or(Value::Null));
-            o.insert("status".into(), a.state.get("status").cloned().unwrap_or(Value::Null));
+            o.insert("createdAt".into(), ask.get("createdAt").cloned().unwrap_or(Value::Null));
+            o.insert("status".into(), state.get("status").cloned().unwrap_or(Value::Null));
             if let Some(found) = result.and_then(|r| r.get("found")) {
                 o.insert("found".into(), found.clone());
             }

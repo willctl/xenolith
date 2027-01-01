@@ -200,6 +200,24 @@ describe('Ask end to end: the window, the service and the curator', { timeout: 1
     assert.deepEqual((await api.req('GET', '/api/asks')).json, { asks: [], worker: { running: false } });
   });
 
+  test('a follow-up stays visible when the clock moves back', async () => {
+    const root = '2026-11-01_01-59-00-000-aaaaaa';
+    const reply = '2026-11-01_01-02-00-000-bbbbbb';
+    const folders = [];
+    try {
+      for (const [id, parent] of [[root, null], [reply, root]]) {
+        const dir = path.join(W.wikiDir, '.curator', 'asks', id);
+        fs.mkdirSync(dir, { recursive: true });
+        folders.push(dir);
+        fs.writeFileSync(path.join(dir, 'ask.json'), JSON.stringify({id, parent, question: id}));
+      }
+      const { asks } = (await api.req('GET', '/api/asks')).json;
+      assert.deepEqual(asks.map(a => [a.root, a.id, a.turns]), [[root, reply, 2]]);
+    } finally {
+      for (const dir of folders) fs.rmSync(dir, { recursive: true });
+    }
+  });
+
   test('a question: live steps (search, read), then the answer with its sources, filed nowhere', async () => {
     curator = startCurator(W.env);
     await api.workerUp();

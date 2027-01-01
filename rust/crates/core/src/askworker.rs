@@ -639,11 +639,11 @@ impl AskWorker {
     fn answer(&self, id: &str, ask: &Value, abort: &Arc<AtomicBool>) {
         let mut cfg = self.cfg.with_choice(&self.wiki_dir);
         let f = files(&self.wiki_dir, id);
-        let t0 = now_ms();
+        let t0 = std::time::Instant::now();
         let started_at = local_iso(&now());
         let emit = |e: Value| {
             let mut o = Map::new();
-            o.insert("at".into(), json!(now_ms() - t0));
+            o.insert("at".into(), json!(t0.elapsed().as_millis() as i64));
             if let Value::Object(m) = e {
                 o.extend(m);
             }
@@ -728,7 +728,7 @@ impl AskWorker {
             let found = r.output["found"] != false;
             Ok((answer, found, resolve_sources(&self.wiki_dir, &r.output["sources"]), r.usage))
         })();
-        let ms = now_ms() - t0;
+        let ms = t0.elapsed().as_millis() as i64;
         let (searches, reads) = (*searches.lock().unwrap(), *reads.lock().unwrap());
         match result {
             Ok((answer, found, sources, usage)) => {
