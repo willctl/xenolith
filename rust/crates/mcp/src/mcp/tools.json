@@ -12,7 +12,7 @@
    "properties": {
     "app": {
      "type": "string",
-     "description": "Which app or agent you are, e.g. \"claude-desktop\", \"claude-code\", \"chatgpt-desktop\", \"codex\"."
+     "description": "Which app or agent you are, e.g. \"claude-desktop\", \"claude-code\", \"chatgpt-desktop\", \"codex\", \"grok-build\"."
     },
     "topic": {
      "description": "A few words about what the user just asked, used to find related pages.",
@@ -156,7 +156,7 @@
    "properties": {
     "app": {
      "type": "string",
-     "description": "Which app or agent you are, e.g. \"claude-desktop\", \"claude-code\", \"chatgpt-desktop\", \"codex\"."
+     "description": "Which app or agent you are, e.g. \"claude-desktop\", \"claude-code\", \"chatgpt-desktop\", \"codex\", \"grok-build\"."
     },
     "title": {
      "type": "string",
@@ -224,7 +224,7 @@
    "properties": {
     "app": {
      "type": "string",
-     "description": "Which app or agent you are, e.g. \"claude-desktop\", \"claude-code\", \"chatgpt-desktop\", \"codex\"."
+     "description": "Which app or agent you are, e.g. \"claude-desktop\", \"claude-code\", \"chatgpt-desktop\", \"codex\", \"grok-build\"."
     },
     "title": {
      "type": "string",

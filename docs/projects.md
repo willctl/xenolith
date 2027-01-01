@@ -27,8 +27,8 @@ directory of the repository. Claude Code also needs the plugin's PreToolUse
 hook, or a command hook matching its Xenolith tools that runs
 `xenolith remote hook role`. Codex supplies role information with the call.
 These integrations require CLI versions that supply the relevant metadata.
-Missing role evidence refuses access. Other MCP clients should use ordinary
-app pairing. The service still checks a signed grant on each delegated call.
+Missing role evidence refuses access. Grok Build and other MCP clients should
+use ordinary app pairing. The service still checks a signed grant on each delegated call.
 
 - The parent keeps personal memory. Use `space: "project:current"` for
   project searches and notes. Save a durable project decision there once.

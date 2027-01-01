@@ -56,6 +56,10 @@ pub struct Places {
     pub codex_hooks: PathBuf,
     pub claude_md: PathBuf,
     pub claude_settings: PathBuf,
+    /// The folder of Grok Build's app, which has kept its name from when the app was called Cursor.
+    pub cursor: PathBuf,
+    /// The folder of the `grok` command.
+    pub grok: PathBuf,
     /// What earlier versions installed and this one replaces (removed when found).
     pub legacy_tray_exe: PathBuf,
     pub legacy_tray_ini: PathBuf,
@@ -95,6 +99,7 @@ impl Places {
         let market = data.join("marketplace");
         let codex_home = env.get("CODEX_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| home.join(".codex"));
         let claude_dir = env.get("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| home.join(".claude"));
+        let grok = env.get("GROK_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| home.join(".grok"));
         Places {
             windows: None,
             mcp_hooks: false,
@@ -125,6 +130,8 @@ impl Places {
             codex_hooks: codex_home.join("hooks.json"),
             claude_md: claude_dir.join("CLAUDE.md"),
             claude_settings: claude_dir.join("settings.json"),
+            cursor: home.join(".cursor"),
+            grok,
             legacy_ui_profile: app.cache_dir.join("ui-profile"),
             home,
             app,

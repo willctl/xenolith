@@ -358,6 +358,51 @@ pub fn render_plugin(dest: &Path, hook: &str, mcp_server: &Value, direct: bool, 
     Ok(want)
 }
 
+/// The plugin as Grok Build gets it: Claude Code's format, without the hook that checks who is
+/// calling. Only Claude Code's calls carry what that check needs.
+pub fn grok_plugin(hook: &str, mcp_server: &Value) -> Result<Vec<(&'static str, String)>> {
+    let mut files = vec![];
+    for (rel, text) in PLUGIN_FILES.iter().filter(|(rel, _)| !rel.starts_with(".codex-plugin")) {
+        let text = match *rel {
+            ".mcp.json" => to_json(&json!({ "mcpServers": { SERVER: mcp_server } })),
+            "hooks/hooks.json" => {
+                let mut v: Value = serde_json::from_str(text).map_err(|e| InstallError(format!("plugin template {rel}: {e}")))?;
+                if let Some(events) = v["hooks"].as_object_mut() {
+                    events.remove("PreToolUse");
+                }
+                bind_commands(&mut v, hook);
+                to_json(&v)
+            }
+            _ => text.replace("\r\n", "\n"),
+        };
+        files.push((*rel, text));
+    }
+    Ok(files)
+}
+
+/// Whether `dir` holds exactly these files. What macOS's Finder leaves in a folder doesn't count.
+pub fn same_tree(dir: &Path, files: &[(&str, String)]) -> bool {
+    let mut want: Vec<&str> = files.iter().map(|(rel, _)| *rel).collect();
+    want.sort_unstable();
+    let got: Vec<String> = walk(dir).into_iter().filter(|rel| !rel.ends_with(".DS_Store")).collect();
+    got == want && files.iter().all(|(rel, text)| std::fs::read(dir.join(rel)).is_ok_and(|b| b == text.as_bytes()))
+}
+
+/// Makes `dir` hold exactly these files, in place: an app may be watching the folder. Returns whether
+/// anything changed.
+pub fn write_tree(dir: &Path, files: &[(&str, String)]) -> Result<bool> {
+    if same_tree(dir, files) {
+        return Ok(false);
+    }
+    for (rel, text) in files {
+        atomic_write(&dir.join(rel), text)?;
+    }
+    for rel in walk(dir).iter().filter(|rel| !files.iter().any(|(f, _)| f == rel)) {
+        let _ = std::fs::remove_file(dir.join(rel));
+    }
+    Ok(true)
+}
+
 /// Files under `dir`, relative, with forward slashes, sorted.
 pub fn walk(dir: &Path) -> Vec<String> {
     fn go(base: &Path, dir: &Path, out: &mut Vec<String>) {

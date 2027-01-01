@@ -3,7 +3,8 @@
 | Client | How to connect | Access |
 | --- | --- | --- |
 | Browser | Run `xenolith pair` on the server and [enter the code in your browser](access.md#pair-a-browser). | Full owner access |
-| Claude Code, Codex, ChatGPT or Claude Desktop | [Install a client](#install-a-client). | Personal access for the parent and project reads for workers |
+| Claude Code, Codex or ChatGPT | [Install a client](#install-a-client). | Personal access for the parent and project reads for workers |
+| Claude Desktop or Grok Build | [Install a client](#install-a-client) and give them a code of their own. | Read or read and save notes |
 | Windows apps with the client in WSL | [Install the client in WSL](#windows-apps-with-a-client-in-wsl). | The same |
 | Any other MCP app | Create an app code in Settings and [run `xenolith remote connect`](#pair-an-app) on the client. | Read or read and save notes |
 
@@ -34,9 +35,9 @@ system, run `xenolith install --client https://memory.example:8443`.
 4. Run `xenolith doctor`. It checks the server, how long the access lasts and
    each app.
 
-Claude Desktop doesn't say which conversation or subagent is calling, so an
-automatic project pairing refuses it. Give it an ordinary code of its own,
-then install again to register it:
+Claude Desktop and Grok Build don't say which conversation or subagent is
+calling, so an automatic project pairing refuses them. Give them one ordinary
+code to share, then install again to register them:
 
 ```sh
 xenolith remote connect https://memory.example:8443 --app
@@ -75,7 +76,7 @@ xenolith install --client https://memory.example:8443 --windows-apps
 ```
 
 This connects the apps in WSL and the Windows ones: Claude Code, Codex and
-ChatGPT, and Claude Desktop. The Windows apps start the client with
+ChatGPT, Claude Desktop and [Grok Build](install.md#grok-build). The Windows apps start the client with
 `wsl.exe -d <distribution> --exec`. The Windows profile gets the plugin files
 and app settings. The program and the pairing stay in WSL.
 

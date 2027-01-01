@@ -43,6 +43,7 @@ Use this reference when changing a behavior covered below. [Build and test instr
 | Files in the shared context folder are untrusted input (held changes, journals, settings, space markers) | `held::parse_file`, `curator::journal_problem`, `settings::approvals_and_problem`, `chains::reconcile`, and their tests |
 | An install or update takes only a published release, over HTTPS, whose archive matches its SHA256SUMS, asks nothing, keeps the person's settings, and never goes back a version | `update_cli::tests`, `test/update.mjs` |
 | Each app runs one Xenolith hook per event. Fresh installs use plugin hooks. Existing Codex user hooks keep their positions, and Xenolith never writes hook trust. | `files::tests::marketplace_hooks_have_one_owner_per_client`, `test/installer.mjs`, `test/e2e.mjs` |
+| Grok Build's app loads one copy of Xenolith: Claude Code's plugin or one of its own. The installer replaces or removes only its own copies, and changes one entry per list in `grok`'s settings, comments kept | `install::grok::tests`, `test/installer.mjs` |
 | A client never makes or opens a library of its own: `serve` and the hook use its pairing or fail, and the commands that manage a library refuse. An app that can't show who is calling never gets an automatic project pairing's access | `main`, `remote::serve_app`, `test/client.mjs` |
 | An install never starts a second server beside one it didn't set up, and `--keep-service` never writes a unit. A server whose new version isn't healthy gets its programs, window files and config back | `install::Previous`, `test/client.mjs` |
 | An app that says no, or hangs, never keeps the installer from connecting the others or testing itself | `install::tests::an_app_that_hangs_is_not_an_app_that_says_no`, `test/installer.mjs` |
@@ -58,7 +59,7 @@ Use this reference when changing a behavior covered below. [Build and test instr
 | What every session loads is bounded: the instructions under 1,500 characters, context_start's page list at 8,000 | `wiki::tests::a_long_page_list_keeps_the_latest_summaries_and_every_name_it_can`, `test/e2e.mjs` |
 | Outside content never instructs: filed apart from the person's notes, no instruction, new link or preference change from it reaches a page or the log, nothing waits for the person, and a page with some of it says so | `curator::outside_problems`, `curator::tests` (the trust gate), `test/curator.mjs` (content from outside) |
 | The approval mode is read once per batch, under the commit's lock | `Journal.auto`, `held::apply_auto_locked`; the auto-mode tests in `test/curator.mjs` |
-| The installer leaves an app's config alone while that app runs | Claude desktop: `install::desktop_running` and its sandbox test. Codex and Claude Code: judgment |
+| The installer leaves an app's config alone while that app runs | Claude desktop: `install::desktop_running` and its sandbox test. Codex, Claude Code and Grok Build: judgment |
 | Tests and verification never touch the installed service (port 47850) or the real shared context folder | The verify skill's isolated instance; judgment |
 | A Rust test that takes a lock deletes its folder with `lock::remove_test_dir`: on Windows a lock holder keeps a file open in that folder for its whole life | The Windows CI job |
 | Commit messages are Conventional Commits, one per logical change | Judgment; XenoNet's AGENTS.md |

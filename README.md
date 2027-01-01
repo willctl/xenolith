@@ -4,6 +4,9 @@ Xenolith keeps project notes in Markdown. Save a decision in Claude Code,
 then ask Codex why you made it. Both apps can search the same library
 through the Model Context Protocol (MCP).
 
+The installer connects Claude Code, Claude Desktop, Codex, ChatGPT and
+[Grok Build](docs/install.md#grok-build). Other MCP apps can [pair with a server](docs/clients.md#pair-an-app).
+
 [Install](#install) · [Pair a client](#connect-another-device) · [Demo](docs/showcase/xenolith-demo.mp4) · [Guide](docs/README.md)
 
 ## Try a handoff

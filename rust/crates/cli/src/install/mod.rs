@@ -21,6 +21,7 @@
 pub(crate) mod apps;
 pub(crate) mod client;
 pub(crate) mod files;
+mod grok;
 mod launcher;
 pub(crate) mod places;
 #[cfg(unix)]
@@ -96,6 +97,7 @@ pub(crate) fn environment(sandbox: Option<&Path>) -> (xenolith_core::paths::Env,
             ("XDG_CACHE_HOME".into(), p(".cache")),
             ("CODEX_HOME".into(), p(".codex")),
             ("CLAUDE_CONFIG_DIR".into(), p(".claude")),
+            ("GROK_HOME".into(), p(".grok")),
         ];
         for (k, v) in &over {
             env.insert(k.clone(), v.clone());
@@ -537,7 +539,7 @@ fn install(o: &Opts) -> Result<(), InstallError> {
     if server {
         println!("\n  Connect another computer: xenolith install --client <this server's https address>");
     } else {
-        println!("\n  Restart the Claude and ChatGPT desktop apps to load the plugin and server.");
+        println!("\n  Restart the Claude, ChatGPT and Grok Build apps to load the plugin and server.");
         println!("  For apps without hooks, optional instructions are in {}.", fwd(&p.paste));
     }
     if transport == "http" {
@@ -656,7 +658,7 @@ struct Ready {
     direct: bool,
     /// Codex reads the plugin from the person's own marketplace file.
     personal: bool,
-    /// Whether Claude desktop gets an entry.
+    /// Whether the apps that can't show who is calling get Xenolith: Claude desktop and Grok Build.
     desktop: bool,
 }
 
@@ -757,7 +759,7 @@ impl Ready {
             res.note("ChatGPT/Codex plugin", "manual", "codex CLI not found");
         }
 
-        step(&(first + 2).to_string(), "Claude Code plugin and Claude desktop");
+        step(&(first + 2).to_string(), "Claude Code plugin, Claude desktop and Grok Build");
         if let Some(cl) = &claude {
             if let Err(InstallError(e)) = claude_plugin(cl, p, res) {
                 warn(&e);
@@ -812,6 +814,10 @@ impl Ready {
         }
         state["claudeDesktopConfigs"] = json!(desktop.iter().map(|d| fwd(d)).collect::<Vec<_>>());
 
+        if self.desktop {
+            grok::connect(p, created, res, problems);
+        }
+
         step(&(first + 3).to_string(), "Session hooks");
         // Preserve user instructions and refresh existing managed blocks only.
         // New plugins supply the instructions themselves.
@@ -827,7 +833,7 @@ impl Ready {
             res.note("Codex hooks", "click", "Review SessionStart and Stop with /hooks in Codex.");
         }
 
-        step(&(first + 4).to_string(), "Tool approval: ChatGPT/Codex and Claude Code");
+        step(&(first + 4).to_string(), "Tool approval: ChatGPT/Codex, Claude Code and grok");
         // --no-approve is kept, so an update doesn't turn the asking off again; --approve ends it.
         let no_approve = o.no_approve || (state["noApprove"] == true && !o.approve);
         state["noApprove"] = json!(no_approve);
@@ -845,6 +851,9 @@ impl Ready {
                 let b = edit_file(&p.claude_settings, claude_allow_set)?;
                 info(&format!("{}: permissions.allow has {} ({})", fwd(&p.claude_settings), CLAUDE_ALLOW.join(", "), if b { "written" } else { "already set" }));
             }
+        }
+        if no_approve || self.desktop {
+            grok::approve(p, !no_approve);
         }
         Ok(hook)
     }
@@ -1324,6 +1333,7 @@ fn disconnect_apps(p: &Places, o: &Opts, state: &Value, created: &[String]) -> R
     }
     let _ = std::fs::remove_dir_all(&p.market);
     info(&format!("removed {}", fwd(&p.market)));
+    grok::disconnect(p, created);
 
     step("3", "ChatGPT personal marketplace entry");
     let mut emptied = false;
